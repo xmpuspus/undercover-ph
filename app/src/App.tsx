@@ -1041,7 +1041,7 @@ export default function App() {
           <MapView
             jogLoop={running && stage === "plan" ? jogLoop : null}
             theme={theme}
-            onBuildings={() => setBuildingsLoading(false)}
+            onBuildingsSettled={() => setBuildingsLoading(false)}
             onLoaded={() => setMapLoaded(true)}
             onReady={() => setMapReady(true)}
             areas={areas}

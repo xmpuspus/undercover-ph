@@ -98,6 +98,36 @@ async function pick(page: Page, field: string, name: string) {
   await option(page, name).click();
 }
 
+for (const mode of ["shade", "rain"]) {
+  it(`clears the building status after WebGL fails and shows the ${mode} walking directions`, async () => {
+    const page = await browser!.newPage({ serviceWorkers: "block" });
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    try {
+      await page.addInitScript(() => {
+        const getContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof getContext>) {
+          return args[0].includes("webgl") ? null : getContext.apply(this, args);
+        } as typeof getContext;
+      });
+      await page.route((url) => url.origin !== origin, (route) => route.abort());
+      await page.route("**/MapView-*.js", async (route) => { await gate; await route.continue(); });
+      await page.goto(`${origin}/?now=${date}T12:00`, { waitUntil: "domcontentloaded" });
+      await page.getByTestId(`pick-${mode}`).click();
+      const loading = page.getByText("Loading 3D buildings...", { exact: true });
+      await visible(loading).toBeVisible();
+      release();
+      await visible(page.getByTestId("map-failed")).toContainText("WebGL");
+      await visible(loading).toHaveCount(0);
+      await pick(page, "destination-input", "Greenbelt");
+      await pick(page, "from-input", "Ayala MRT Station");
+      await visible(page.getByTestId("route-summary")).toBeVisible();
+      await page.getByTestId("show-steps").click();
+      await visible(page.getByTestId("step-item").first()).toBeVisible();
+    } finally { release(); await page.close(); }
+  }, 120_000);
+}
+
 it("adds a real background-only place to the visible results without another keystroke", async () => {
   const name = "Yankee Candle At True Value Greenbelt";
   const top = decodeSearch(JSON.parse(files.get("data/search/top.json")!.toString()));
