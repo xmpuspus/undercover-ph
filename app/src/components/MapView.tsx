@@ -39,8 +39,8 @@ interface Props {
   // Defaults: data/buildings.pmtiles and data/trees.pmtiles.
   buildingTiles?: string;
   treeTiles?: string;
-  // Called when the building tiles for the view have loaded.
-  onBuildings: () => void;
+  // Called when the building tiles have loaded or the map cannot start.
+  onBuildingsSettled: () => void;
   // onLoaded: the style is in. onReady: the map is worth showing (basemap drawn, first idle, or once it has
   // loaded and the camera leaves the landing view). The landing poster fades out on onReady.
   onLoaded: () => void;
@@ -383,6 +383,7 @@ export default function MapView(p: Props) {
         maxZoom: 19.5,
       });
     } catch (e) {
+      props.current.onBuildingsSettled();
       setFailed(e instanceof Error ? e.message : "The map could not start.");
       announceReady();
       return;
@@ -394,7 +395,7 @@ export default function MapView(p: Props) {
     // A tile event with the source fully loaded: the buildings for the view are in. The first event after the
     // TileJSON loads can report "loaded" before any tile is asked for, so it does not count.
     map.on("sourcedata", (e) => {
-      if (e.sourceId === BUILDINGS_SOURCE && e.tile && e.isSourceLoaded) props.current.onBuildings();
+      if (e.sourceId === BUILDINGS_SOURCE && e.tile && e.isSourceLoaded) props.current.onBuildingsSettled();
     });
     // The basemap style requests sprite icons it does not ship; a transparent pixel keeps the console clean.
     map.on("styleimagemissing", (e) => {
