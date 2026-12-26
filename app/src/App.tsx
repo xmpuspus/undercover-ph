@@ -16,7 +16,7 @@ import Landing from "./components/Landing";
 import { AdvisoryBar, Footer, TopBanner } from "./components/Chrome";
 import { DestinationSearch, ModeSwitch, TripFields } from "./components/Planner";
 import { TimeChips, WeatherChips } from "./components/TimeChips";
-import { ProfileToggles, RouteCard, StateMessage, fmtDuration, headline, noRouteText, type Highlight } from "./components/RouteCard";
+import { ProfileToggles, RouteCard, StateMessage, fmtDuration, headline, nightRoofTime, noRouteText, type Highlight } from "./components/RouteCard";
 import RoutePeek from "./components/RoutePeek";
 import SunChip from "./components/SunChip";
 import { compass16, sunDay, sunPosition, type SunView } from "./lib/sun";
@@ -948,7 +948,8 @@ export default function App() {
     if (!current) return "";
     const n = display.length;
     const sunLine = result.state === "night" ? ((result.sun?.altitude ?? 0) > 0 ? "The sun is too low for shade." : "Shade does not apply after dark.") : `${fmtDuration(current.route.sun_minutes)} ${routeMode === "shade" ? "in sun" : "without a roof"}.`;
-    return `${n} ${n === 1 ? "route" : "routes"} found. ${current.title}, ${current.pct}% ${current.pctWord}, ${current.route.minutes} min walk. ${sunLine}`;
+    const roofLine = result.state === "night" && routeMode === "rain" ? `${nightRoofTime(current.route)}. ` : "";
+    return `${n} ${n === 1 ? "route" : "routes"} found. ${current.title}, ${current.pct}% ${current.pctWord}, ${current.route.minutes} min walk. ${roofLine}${sunLine}`;
   }, [stage, editing, from, to, crossText, routing, routed.error, result, current, display.length, routeMode]);
 
   const vp = useViewport();

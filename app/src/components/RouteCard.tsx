@@ -3,7 +3,7 @@ import type { Endpoint, Mode, Result, SegKind } from "../types";
 import { COLORS } from "../config";
 import { hasUnchecked, type DisplayRoute } from "../lib/display";
 import { ribbonParts } from "../lib/ribbon";
-import { REC_MAX_DETOUR, REC_MIN_CUT } from "../lib/routerClient";
+import { WALK_M_PER_MIN, REC_MAX_DETOUR, REC_MIN_CUT } from "../lib/routerClient";
 import { fmtDist, fmtKm } from "../lib/time";
 import { AlertIcon, ArrowRight, ChevronDown, ListIcon, RainIcon, StepFreeIcon, SunIcon, WalkIcon } from "./Icons";
 
@@ -75,6 +75,15 @@ export function fmtDuration(m: number): string {
   if (m <= 0) return "0 min";
   if (m < 1) return `${Math.round(m * 60)} sec`;
   return `${fmtMin(m)} min`;
+}
+
+// At night sun_minutes is always zero, but sun_m holds all unroofed metres.
+// Use the router's walking speed and round up to tenths as on daytime rain cards.
+export function nightRoofTime(route: DisplayRoute["route"]): string {
+  if (route.covered_pct === 100) return "0 min without a roof";
+  const minutes = route.split.sun_m / WALK_M_PER_MIN;
+  if (minutes < 1) return "Less than 1 min without a roof";
+  return `About ${fmtDuration(Math.ceil(minutes * 10) / 10)} without a roof`;
 }
 
 export type Highlight = { coords: [number, number][]; color: string } | null;
@@ -400,10 +409,10 @@ export function RouteCard(p: CardProps) {
             {r.minutes} min · {fmtKm(r.length_m)}
           </span>
         </p>
-        {!night && (
+        {(!night || p.mode === "rain") && (
           <p className="mt-0.5 flex items-center gap-1.5 text-[14px] text-slate-700" data-testid="sun-minutes">
             {p.mode === "shade" ? <SunIcon size={15} className="text-amber-500" /> : <RainIcon size={15} className="text-brand" />}
-            {fmtDuration(r.sun_minutes)} {exposedWord}
+            {night ? nightRoofTime(r) : `${fmtDuration(r.sun_minutes)} ${exposedWord}`}
           </p>
         )}
         {/* Phones keep the legend under Details, so the map keeps more height. The ribbon names a stretch on tap. */}

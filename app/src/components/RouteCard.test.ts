@@ -62,6 +62,23 @@ describe("route card coverage", () => {
     }
   });
 
+  it("estimates night rain time from unroofed metres, even though night sun minutes are zero", () => {
+    const result = findRoutes(data, query({ mode: "rain", bucketIdx: NIGHT }));
+    expect(result.routes[0].sun_minutes).toBe(0);
+    expect(cardText(result, "rain")).toContain("About 1.2 min without a roof");
+    expect(cardText(result, "rain")).not.toContain("min in sun");
+    expect(cardText(findRoutes(data, query({ bucketIdx: NIGHT })))).not.toContain("without a roof");
+    expect(cardText(findRoutes(data, query({ mode: "rain" })), "rain")).toContain("1.2 min without a roof");
+  });
+
+  it("distinguishes a short roof gap from a fully sheltered night walk", () => {
+    for (const [flags, time] of [[0, "Less than 1 min"], [1, "0 min"]] as const) {
+      const path = makeData({ nodes: [[0, 0], [30, 0]], edges: [{ u: 0, v: 1, flags }] });
+      const result = findRoutes(path, query({ mode: "rain", bucketIdx: NIGHT }));
+      expect(cardText(result, "rain")).toContain(`${time} without a roof`);
+    }
+  });
+
   it("keeps the four daytime shade shares separate", () => {
     expect(cardText(findRoutes(data, query()))).toContain("Roof 26% Building shade 0% Tree shade 0% Sun 74%");
   });
