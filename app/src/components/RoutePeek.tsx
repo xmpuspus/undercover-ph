@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { nightRoofTime } from "./RouteCard";
 import type { DisplayRoute } from "../lib/display";
 import { fmtKm } from "../lib/time";
 import type { Mode } from "../types";
@@ -72,10 +73,10 @@ export default function RoutePeek({ d, count, mode, night, head, onExpand, onSte
               {head.small ? ` ${head.small}` : ""}
             </span>
           ) : (
-            !night && (
+            (!night || mode === "rain") && (
               <span className="mt-0.5 flex items-center gap-1.5 text-[14px] text-slate-700">
                 {mode === "shade" ? <SunIcon size={15} className="text-amber-500" /> : <RainIcon size={15} className="text-brand" />}
-                {Math.round(r.sun_minutes * 10) / 10} min {mode === "shade" ? "in sun" : "without a roof"}
+                {night ? nightRoofTime(r) : `${Math.round(r.sun_minutes * 10) / 10} min ${mode === "shade" ? "in sun" : "without a roof"}`}
               </span>
             )
           )}
