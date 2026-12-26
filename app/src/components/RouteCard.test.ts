@@ -47,6 +47,26 @@ function cardText(r: Result, mode: Mode = "shade"): string {
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 }
 
+describe("route card coverage", () => {
+  // 25.6 m under a roof rounds to 26 m in the split, but the router reports 25%.
+  const data = makeData({
+    nodes: [[0, 0], [100, 0], [25.6, 0]],
+    edges: [{ u: 0, v: 2, flags: 33 }, { u: 2, v: 1 }],
+  });
+
+  it("uses the sheltered summary for rain and night labels", () => {
+    for (const q of [query({ mode: "rain" }), query({ bucketIdx: NIGHT })]) {
+      const text = cardText(findRoutes(data, q), q.mode);
+      expect(text).toContain("25% sheltered");
+      expect(text).toContain("Roof 25% No roof 75%");
+    }
+  });
+
+  it("keeps the four daytime shade shares separate", () => {
+    expect(cardText(findRoutes(data, query()))).toContain("Roof 26% Building shade 0% Tree shade 0% Sun 74%");
+  });
+});
+
 describe("fmtDuration", () => {
   it("gives seconds under a minute and minutes from one minute up", () => {
     expect(fmtDuration(0)).toBe("0 min");
