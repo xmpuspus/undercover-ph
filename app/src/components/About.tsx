@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { APP_NAME, AREA_LABELS, NIGHT_ALT_DEG } from "../config";
 import type { AreaInfo, Manifest } from "../types";
-import { areaGroups, areaLabel, NCR } from "../lib/areas";
+import { areaGroups, areaLabel, NCR, regionOf } from "../lib/areas";
 import { REC_MAX_DETOUR, REC_MIN_CUT } from "../lib/routerClient";
 import { fmtStamp } from "../lib/time";
 import { CloseIcon } from "./Icons";
@@ -59,9 +59,11 @@ function longDate(d: string, withYear: boolean): string {
 const linkCls = "inline-flex min-h-11 items-center font-medium text-brand hover:underline";
 
 export default function About({ manifest, areas, onClose }: { manifest: Manifest | null; areas: AreaInfo[] | null; onClose: () => void }) {
-  // Metro Manila keeps its hand-written labels. Other regions list their areas from areas.json, grouped by region.
+  // About can open before the area list loads. Use the same build counts as the landing card until then.
+  const metro = areas ? areas.filter((a) => regionOf(a) === NCR) : AREA_LABELS;
+  const ncr = areas ? metro.length : __AREA_COUNTS__.ncr;
+  const total = areas?.length ?? ncr + __AREA_COUNTS__.other;
   const groups = areaGroups(areas).filter((g) => g.region !== NCR);
-  const total = AREA_LABELS.length + groups.reduce((n, g) => n + g.areas.length, 0);
   const box = useRef<HTMLElement>(null);
   // Escape closes. Tab stays inside the dialog while it is open.
   useEffect(() => {
@@ -92,6 +94,7 @@ export default function About({ manifest, areas, onClose }: { manifest: Manifest
   // The mall-hours guide is a manifest source; show it with the other data sources when present.
   const hoursSource = manifest?.sources?.find((s) => /hours/i.test(s.used_for) && !/openstreetmap/i.test(s.name));
   const limits = [
+    "Shade reduces direct sun exposure. It does not guarantee cooler air or a safe walk in the heat.",
     "Nobody has checked the shade on the street yet.",
     "Building heights come from OpenStreetMap and Google's 2023 estimates. New towers can be missing.",
     "OpenStreetMap maps few covered walkways, so Sheltered routes can miss roof cover that exists on the street.",
@@ -124,14 +127,18 @@ export default function About({ manifest, areas, onClose }: { manifest: Manifest
           government agency.
         </p>
         <p className="mt-2">
-          It covers the {total} walking areas below{groups.length ? ", in Metro Manila and other cities" : ", around Metro Manila's busiest centres"}. A
-          trip that starts or ends outside them gets no route.
+          It covers {total} walking areas in the Philippines, including {ncr} in Metro Manila. Your start and destination must be in the same covered area.
         </p>
-        <ul className="mt-1 list-disc space-y-0.5 pl-5" data-testid="about-areas">
-          {AREA_LABELS.map((a) => (
-            <li key={a.id}>{a.label}</li>
-          ))}
-        </ul>
+        {metro.length > 0 && (
+          <>
+            <p className="mt-2 font-medium text-ink">Metro Manila</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5" data-testid="about-areas">
+              {metro.map((a) => (
+                <li key={a.id}>{areaLabel(a.id, areas)}</li>
+              ))}
+            </ul>
+          </>
+        )}
         {groups.map((g) => (
           <div key={g.region} className="mt-2" data-testid="about-region">
             <p className="font-medium text-ink">{g.name}</p>
@@ -147,7 +154,6 @@ export default function About({ manifest, areas, onClose }: { manifest: Manifest
             </ul>
           </div>
         ))}
-        <p className="mt-2">A route starts and ends in the same area.</p>
         {groups.some((g) => g.areas.some((a) => (a.buildings_mapped ?? 1) < 0.5)) && (
           <p className="mt-2" data-testid="about-buildings-mapped">
             Shade comes from building outlines, from OpenStreetMap and, where it has none, from Google. Some buildings still have no outline,
