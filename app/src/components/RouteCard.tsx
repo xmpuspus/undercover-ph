@@ -225,25 +225,28 @@ export function headline(d: DisplayRoute, display: DisplayRoute[], result: Resul
 
 function CoverBar({ d, mode, night, onHighlight, legend }: { d: DisplayRoute; mode: Mode; night: boolean; onHighlight: (h: Highlight) => void; legend: boolean }) {
   const { roof_m, building_m, tree_m, sun_m } = d.route.split;
-  const total = roof_m + building_m + tree_m + sun_m || 1;
+  const total = roof_m + building_m + tree_m + sun_m;
+  // The router floors the roof share before rounding split distances to metres.
+  // Use its percentage for sheltered labels and keep the distances for bar widths.
+  const share = (m: number) => total ? Math.round((100 * m) / total) : 0;
   const parts =
     mode === "shade" && !night
       ? [
-          { k: "Roof", m: roof_m, c: COLORS.roof },
-          { k: "Building shade", m: building_m, c: COLORS.building },
-          { k: "Tree shade", m: tree_m, c: COLORS.tree },
-          { k: "Sun", m: sun_m, c: COLORS.sun },
+          { k: "Roof", m: roof_m, pct: share(roof_m), c: COLORS.roof },
+          { k: "Building shade", m: building_m, pct: share(building_m), c: COLORS.building },
+          { k: "Tree shade", m: tree_m, pct: share(tree_m), c: COLORS.tree },
+          { k: "Sun", m: sun_m, pct: share(sun_m), c: COLORS.sun },
         ]
       : [
-          { k: "Roof", m: roof_m, c: COLORS.roof },
-          { k: "No roof", m: building_m + tree_m + sun_m, c: night ? COLORS.nightOpen : COLORS.sun },
+          { k: "Roof", m: roof_m, pct: total ? d.pct : 0, c: COLORS.roof },
+          { k: "No roof", m: building_m + tree_m + sun_m, pct: total ? 100 - d.pct : 0, c: night ? COLORS.nightOpen : COLORS.sun },
         ];
   return (
     <div className="mt-1" data-testid="cover-split">
       {d.route.segments.length ? (
         <Ribbon d={d} mode={mode} night={night} onHighlight={onHighlight} />
       ) : (
-        <div className="flex h-2.5 overflow-hidden rounded-full bg-slate-100" role="img" aria-label={parts.map((x) => `${x.k} ${Math.round((100 * x.m) / total)}%`).join(", ")}>
+        <div className="flex h-2.5 overflow-hidden rounded-full bg-slate-100" role="img" aria-label={parts.map((x) => `${x.k} ${x.pct}%`).join(", ")}>
           {parts.map((x) => (x.m > 0 ? <span key={x.k} style={{ width: `${(100 * x.m) / total}%`, background: x.c }} /> : null))}
         </div>
       )}
@@ -251,7 +254,7 @@ function CoverBar({ d, mode, night, onHighlight, legend }: { d: DisplayRoute; mo
         {parts.map((x) => (
           <li key={x.k} className="flex items-center gap-1">
             <span className="inline-block h-2 w-2 rounded-full" style={{ background: x.c }} />
-            {x.k} {Math.round((100 * x.m) / total)}%
+            {x.k} {x.pct}%
           </li>
         ))}
       </ul>
