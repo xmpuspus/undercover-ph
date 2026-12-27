@@ -145,6 +145,28 @@ function rankExposure(data: Data, q: Query, path: Path, cover: CoverMode): numbe
   return exposed;
 }
 
+// Use ordered edges before drawing joins gaps. Roof flags cover whole edges,
+// unlike building and tree percentages, which cannot locate continuous sun.
+function longestRoofGap(data: Data, trips: EdgeTrip[]): number | undefined {
+  let run = 0, longest = 0, runs = 0;
+  let end: [number, number] | undefined;
+  for (const { e, coords, roof } of trips) {
+    const m = data.edgeLen[e];
+    if (data.incompleteEdges.has(e) || !data.edgeRoutable[e] || (data.edgeFlags[e] & IN_BUILDING)) return;
+    if (coords.length < 2 || coords.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) return;
+    if (end && (end[0] !== coords[0][0] || end[1] !== coords[0][1])) return;
+    end = coords[coords.length - 1];
+    if (roof > 0) run = 0;
+    else {
+      if (!run) runs++;
+      run += m;
+      longest = Math.max(longest, run);
+    }
+  }
+  // A single gap already appears as total time without a roof.
+  if (runs > 1) return Math.ceil((longest / WALK_M_PER_MIN) * 10 - 1e-9) / 10;
+}
+
 function makeRoute(
   data: Data,
   q: Query,
@@ -255,6 +277,7 @@ function makeRoute(
     minutes: length > 0 ? Math.ceil(length / WALK_M_PER_MIN - 1e-9) : 0,
     covered_pct: Math.floor(coveredPct + 1e-9),
     sun_minutes: Math.max(0, Math.ceil((exposedM / WALK_M_PER_MIN) * 10 - 1e-9)) / 10,
+    longest_unroofed_minutes: q.mode === "rain" ? longestRoofGap(data, trips) : undefined,
     split: { roof_m: Math.round(roofM), building_m: Math.round(buildingM), tree_m: Math.round(treeM), sun_m: Math.round(sunM) },
     segments,
     steps: buildSteps(data, trips, q.dateIdx),

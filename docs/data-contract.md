@@ -485,6 +485,8 @@ interface Step { text: string; textTl: string; distance_m: number; minutes: numb
 interface Route { label: "recommended" | "shortest" | "most";
   edgeIds: number[]; coords: [number, number][]; length_m: number; minutes: number;
   covered_pct: number; sun_minutes: number;
+  /** Rain only, for multiple unroofed stretches on a continuous, checked path. */
+  longest_unroofed_minutes?: number;
   split: { roof_m: number; building_m: number; tree_m: number; sun_m: number };
   segments: { coords: [number, number][]; kind: SegKind }[];
   steps: Step[]; warnings: string[]; lowconf_pct: number }

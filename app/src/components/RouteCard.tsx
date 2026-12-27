@@ -415,6 +415,11 @@ export function RouteCard(p: CardProps) {
             {night ? nightRoofTime(r) : `${fmtDuration(r.sun_minutes)} ${exposedWord}`}
           </p>
         )}
+        {p.mode === "rain" && r.longest_unroofed_minutes !== undefined && (
+          <p className="text-[14px] text-slate-700">
+            Longest stretch without a roof · about {fmtDuration(r.longest_unroofed_minutes)}
+          </p>
+        )}
         {/* Phones keep the legend under Details, so the map keeps more height. The ribbon names a stretch on tap. */}
         <CoverBar d={d} mode={p.mode} night={night} onHighlight={p.onHighlight} legend={showDetails} />
 
