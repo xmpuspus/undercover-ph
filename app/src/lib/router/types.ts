@@ -83,6 +83,8 @@ export interface Route {
   minutes: number;
   covered_pct: number;
   sun_minutes: number;
+  /** Rain only, for multiple unroofed stretches on a continuous, checked path. */
+  longest_unroofed_minutes?: number;
   split: { roof_m: number; building_m: number; tree_m: number; sun_m: number };
   segments: { coords: [number, number][]; kind: SegKind }[];
   steps: Step[];
@@ -261,6 +263,8 @@ export interface Data {
   edgeLandmark: (string | null)[];
   /** Edge e's geometry is geomXY[2 * geomOff[e]] up to geomXY[2 * geomOff[e + 1]], as lon, lat pairs from u to v. */
   geomOff: Uint32Array;
+  /** Edges with missing geometry, length or flags before loading defaults. */
+  incompleteEdges: Set<number>;
   geomXY: Float64Array;
   /** CSR adjacency over all edges, both directions. Query filters apply at search time. */
   adjOff: Uint32Array;

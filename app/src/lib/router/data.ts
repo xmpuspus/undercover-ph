@@ -254,6 +254,7 @@ export function buildData(raw: RawFiles): Data {
   const edgeWay = new Float64Array(E);
   const sideX = new Float32Array(E);
   const sideY = new Float32Array(E);
+  const incompleteEdges = new Set<number>();
   let hScale = 1;
   let p = 0;
   for (let e = 0; e < E; e++) {
@@ -264,6 +265,10 @@ export function buildData(raw: RawFiles): Data {
     edgeId[e] = r.id ?? e;
     edgeU[e] = u;
     edgeV[e] = v;
+    // Preserve missing inputs before the geometry and flag defaults below.
+    if (!Number.isInteger(r.flags) || r.flags < 0 || !r.geom || r.geom.length < 2 || !Number.isFinite(r.len_m) || r.len_m <= 0) {
+      incompleteEdges.add(e);
+    }
     edgeFlags[e] = r.flags ?? 0;
     edgeRoutable[e] = r.routable === true ? 1 : 0;
     edgeHours[e] = typeof r.hours_idx === "number" && r.hours_idx >= 0 && r.hours_idx < raw.hours.length ? r.hours_idx : -1;
@@ -348,6 +353,7 @@ export function buildData(raw: RawFiles): Data {
     edgeHours,
     edgeName,
     edgeLandmark,
+    incompleteEdges,
     geomOff,
     geomXY,
     adjOff,

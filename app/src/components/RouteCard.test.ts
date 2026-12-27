@@ -84,6 +84,38 @@ describe("route card coverage", () => {
   });
 });
 
+describe("longest stretch without a roof", () => {
+  const nodes: [number, number][] = [[0, 0], [330, 0], [66, 0], [198, 0], [264, 0]];
+  const edges = [
+    { u: 0, v: 2, building: 80 }, { u: 3, v: 2 }, { u: 3, v: 4, flags: 33 }, { u: 4, v: 1 },
+  ];
+  const data = makeData({ nodes, edges });
+  const rain = query({ mode: "rain", includeUnchecked: true });
+
+  it("joins adjacent open edges across a reversed edge and stops at a roof, day and night", () => {
+    for (const bucketIdx of [DAY, NIGHT]) {
+      const text = cardText(findRoutes(data, { ...rain, bucketIdx }), "rain");
+      expect(text).toContain("4 min without a roof");
+      expect(text).toContain("Longest stretch without a roof · about 3 min");
+      expect(text).not.toContain("min in sun");
+      expect(cardText(findRoutes(data, query({ bucketIdx })))).not.toContain("Longest stretch");
+    }
+  });
+
+  it("omits ambiguous, empty and single stretches", () => {
+    for (const change of [{ routable: false }, { flags: 1024 }, { geom: [[198, 0], [67, 0]] as [number, number][] }]) {
+      const graph = makeData({ nodes, edges: [edges[0], { ...edges[1], ...change }, ...edges.slice(2)] });
+      const result = findRoutes(graph, rain);
+      expect(result.routes.length).toBeGreaterThan(0);
+      expect(cardText(result, "rain")).not.toContain("Longest stretch");
+    }
+    const missing = makeData({ nodes, edges: [edges[0], { ...edges[1], geom: [[198, 0]] }, ...edges.slice(2)] });
+    expect(missing.incompleteEdges.has(1)).toBe(true);
+    expect(findRoutes(data, { ...rain, to: 0 }).routes).toHaveLength(0);
+    expect(cardText(findRoutes(data, { ...rain, to: 3 }), "rain")).not.toContain("Longest stretch");
+  });
+});
+
 describe("fmtDuration", () => {
   it("gives seconds under a minute and minutes from one minute up", () => {
     expect(fmtDuration(0)).toBe("0 min");
