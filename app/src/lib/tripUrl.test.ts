@@ -50,6 +50,10 @@ describe("trip query", () => {
     const t = parseTrip("?area=../x&start=A&date=tomorrow&time=3pm&mode=other");
     expect(t).toMatchObject({ area: null, start: "A", date: null, time: null, mode: "shade", stepFree: false });
   });
+  it("rejects clock values that would roll into another hour", () => {
+    for (const time of ["1460", "1590", "2400"]) expect(parseTrip(`?time=${time}`).time).toBeNull();
+    expect(parseTrip("?time=1830").time).toBe("1830");
+  });
   it("reads an older link without an area as no area, which the app takes as metro-core", () => {
     expect(parseTrip("?start=Ayala%20MRT%20Station&end=Greenbelt").area).toBeNull();
   });
