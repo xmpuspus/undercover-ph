@@ -593,7 +593,10 @@ export default function App() {
   // A map point or GPS fix waiting for its area's walking map to load.
   const [pendingPoint, setPendingPoint] = useState<{ field: Field; lon: number; lat: number; label: string; area: string } | null>(null);
 
+  // The card unmounts while editing. Remember the opener even if the user switches fields.
+  const editOpener = useRef<Field | null>(null);
   const assign = (field: Field, ep: Endpoint) => {
+    editOpener.current = null;
     setNotice(null);
     setQuery("");
     setPickedLabel(null);
@@ -823,6 +826,10 @@ export default function App() {
       const s = e.state as Snapshot | null;
       if (!s?.screen || restoring) return;
       if (s.screen === "run" && lastScreen.current !== "run") setJogFormOpen(true);
+      if (lastScreen.current === "trip" && s.screen === "results" && editOpener.current) {
+        refocus(`edit-${editOpener.current}`);
+      }
+      editOpener.current = null;
       lastScreen.current = s.screen;
       setPlaying(false);
       setPicking(null);
@@ -891,7 +898,12 @@ export default function App() {
   };
   useEffect(() => {
     const id = focusNext.current;
-    const el = id ? document.querySelector<HTMLElement>(`[data-testid="${id}"]`) : null;
+    if (!id) return;
+    let el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    // A collapsed phone card has no endpoint buttons.
+    if (!el && (id === "edit-from" || id === "edit-to")) {
+      el = document.querySelector<HTMLElement>('[data-testid="peek-summary"]') ?? panelEl;
+    }
     if (!el) return;
     focusNext.current = null;
     el.focus();
@@ -1352,7 +1364,10 @@ export default function App() {
                         mode={routeMode}
                         from={from}
                         to={to}
-                        onEdit={editField}
+                        onEdit={(field) => {
+                          editOpener.current = field;
+                          editField(field);
+                        }}
                         when={when}
                         includeUnchecked={includeUnchecked}
                         onIncludeUnchecked={setIncludeUnchecked}
