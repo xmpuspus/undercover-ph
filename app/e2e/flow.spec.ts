@@ -144,6 +144,26 @@ test("a shared link opens on the route and Back goes to the landing page", async
   await expect(page.getByTestId("landing")).toBeVisible();
 });
 
+test("Back from editing a route returns focus to the original endpoint", async ({ page }) => {
+  await planTrip(page);
+  for (const field of ["from", "to"]) {
+    const opener = page.getByTestId(`edit-${field}`);
+    await opener.press("Enter");
+    await expect(page.getByTestId(`${field}-input`)).toBeFocused();
+    if (field === "from") {
+      // Switching fields in the editor does not change which button opened it.
+      await page.getByTestId("to-field").click();
+      await expect(page.getByTestId("to-input")).toBeFocused();
+      await page.getByTestId("trip-panel").getByRole("button", { name: "Back", exact: true }).press("Enter");
+    } else {
+      await page.goBack();
+    }
+    await expect(opener).toBeFocused();
+  }
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("show-steps")).toBeFocused();
+});
+
 test("editing the start hides the old route and routes only after a new pick", async ({ page }) => {
   await planTrip(page);
   const card = page.getByTestId("route-card");
@@ -158,6 +178,7 @@ test("editing the start hides the old route and routes only after a new pick", a
   await expect(page.getByTestId("route-card")).toBeVisible();
   await expect(page.getByTestId("route-state")).toHaveCount(0);
   await expect(page.getByTestId("edit-from")).toHaveText("Glorietta");
+  await expect(page.getByTestId("panel")).toBeFocused();
   expect(tripOf(page.url()).get("start")).toBe("Glorietta");
 });
 
