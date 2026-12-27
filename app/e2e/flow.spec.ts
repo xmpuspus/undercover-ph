@@ -134,6 +134,38 @@ test("Back steps to the previous stage and a reload keeps the trip", async ({ pa
   await expect(page.getByTestId("destination-panel")).toBeVisible();
 });
 
+test("a shared departure that cannot be restored explains the replacement time", async ({ page }) => {
+  const today = manifest.dates[1];
+  const expired = new Date(Date.parse(manifest.dates[0]) - 86400000).toISOString().slice(0, 10);
+  const day = new Date(today).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  const open = async (when: string, start = "Greenbelt") => {
+    await page.goto("about:blank");
+    await page.goto(`/?now=${today}T11:13#start=${start}&end=Ayala%20MRT%20Station&mode=rain&${when}`);
+  };
+  const note = page.getByTestId("now-note");
+  const card = page.getByTestId("route-card");
+  for (const when of [`date=${expired}&time=1830`, `date=${manifest.dates[0]}&time=1830`, `date=${today}&time=1417`, `date=${today}&time=1460`]) {
+    await open(when);
+    await expect(card).toContainText("Leaving now, 11:13 AM");
+    await expect(note).toHaveAttribute("role", "status");
+    await expect(note).toContainText("The departure in this link is unavailable.");
+    await expect(note).toContainText(`${day} at 11:13 AM Manila time`);
+    expect(tripOf(page.url()).get("time")).toBe("now");
+  }
+  await page.getByTestId("hour-chip").click();
+  await page.getByTestId("hour-option-900").click();
+  await expect(note).toHaveCount(0);
+  await open(`date=${today}&time=1000`);
+  await expect(card).toContainText("Leaving Today, 10 AM");
+  await expect(note).toHaveCount(0);
+  await open("time=now");
+  await expect(card).toContainText("Leaving now, 11:13 AM");
+  await expect(note).toHaveCount(0);
+  await open(`date=${today}&time=bad`, "UnknownPlaceForTest");
+  await expect(page.getByText("Part of this link did not match a place. Pick it again.")).toBeVisible();
+  await expect(note).toContainText("11:13 AM");
+});
+
 test("a shared link opens on the route and Back goes to the landing page", async ({ page }) => {
   await planTrip(page);
   const link = page.url();

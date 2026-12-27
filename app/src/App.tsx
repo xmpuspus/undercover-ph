@@ -136,9 +136,12 @@ export default function App() {
   const [buildingsLoading, setBuildingsLoading] = useState(true);
 
   // A link with a start or end in its fragment opens straight on that trip, once its area has loaded.
-  const [initialTrip] = useState<TripParams | null>(() => {
+  const [initialTrip] = useState(() => {
     const t = tripFromHash(window.location.hash);
-    return t.start || t.end ? t : null;
+    if (!t.start && !t.end) return null;
+    // Keep the intent even if the parser discarded a malformed date or time.
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    return { ...t, fixed: t.time !== "now" && (params.has("date") || params.has("time")) };
   });
   const [restoring, setRestoring] = useState(!!initialTrip);
   const [stage, setStage] = useState<Stage>(initialTrip ? "plan" : "landing");
@@ -191,6 +194,7 @@ export default function App() {
   const [picking, setPicking] = useState<Mode | null>(null);
   // Set while "Now" is the chosen time: the real clock minute is the departure, and the slot holds the shade data.
   const [nowAt, setNowAt] = useState<{ minute: number; dateIdx: number; bucketIdx: number } | null>(null);
+  const [linkFallback, setLinkFallback] = useState(false);
   const [nowNote, setNowNote] = useState<{ text: string; dateIdx: number; bucketIdx: number } | null>(null);
 
   useEffect(() => {
@@ -382,6 +386,7 @@ export default function App() {
   const togglePlay = () => {
     if (playing) return setPlaying(false);
     if (!daySlots.length) return;
+    setLinkFallback(false);
     const i = daySlots.findIndex((b) => b.idx === bucketIdx);
     if (i < 0 || i >= daySlots.length - 1) setBucketIdx(daySlots[0].idx);
     setNowAt(null);
@@ -419,18 +424,23 @@ export default function App() {
     setDateIdx(first.idx);
     setBucketIdx(bucketsFor(first.date)[0]?.idx ?? 0);
   }, [manifest, dateOpts, bucketsFor, clock]);
-  const goNow = applyNow;
+  const goNow = () => {
+    setLinkFallback(false);
+    applyNow();
+  };
   const isNow = !!nowAt && nowAt.dateIdx === dateIdx && nowAt.bucketIdx === bucketIdx;
-  const shownNote = nowNote && nowNote.dateIdx === dateIdx && nowNote.bucketIdx === bucketIdx ? nowNote.text : null;
+  const slotNote = nowNote && nowNote.dateIdx === dateIdx && nowNote.bucketIdx === bucketIdx ? nowNote.text : null;
 
   // A time the user picks by hand is never Now, even if it falls on Now's slot again.
   const pickBucket = (i: number, pickedMinute: number) => {
     setPlaying(false);
+    setLinkFallback(false);
     setNowAt(null);
     setJogMinute(running && pickedMinute !== manifest?.buckets_min[i] ? pickedMinute : null);
     setBucketIdx(i);
   };
   const pickDate = (idx: number) => {
+    setLinkFallback(false);
     setNowAt(null);
     setDateIdx(idx);
     const opts = hoursFor(manifest?.dates[idx] ?? "");
@@ -446,6 +456,13 @@ export default function App() {
   const minute = manifest?.buckets_min[bucketIdx] ?? 0;
   // Opening hours and walking time use the real departure minute; shade uses the slot.
   const departMin = running && jogMinute !== null ? jogMinute : isNow && nowAt ? nowAt.minute : minute;
+  let shownNote = slotNote;
+  if (linkFallback && date) {
+    const replacement = slotNote && !datesPassed
+      ? slotNote
+      : `Showing ${dateShort(date)} at ${fmtMinute(departMin)} Manila time instead.`;
+    shownNote = `The departure in this link is unavailable. ${replacement}`;
+  }
   const sun = (manifest?.sun?.[date]?.[bucketIdx] ?? null) as [number, number] | null;
   // The router's night: at 3 degrees or lower, shade does not apply. Shadows and UV hide.
   const dark = sun ? sun[0] <= NIGHT_ALT_DEG : false;
@@ -774,7 +791,10 @@ export default function App() {
     if (di >= 0 && bi >= 0 && trip.date! >= clock.date) {
       setDateIdx(di);
       setBucketIdx(bi);
-    } else applyNow();
+    } else {
+      setLinkFallback(trip.fixed);
+      applyNow();
+    }
     setRestoring(false);
   }, [data, manifest]);
   // If the link's area never loads, drop the restoring card so the retry button shows.
@@ -830,6 +850,7 @@ export default function App() {
         refocus(`edit-${editOpener.current}`);
       }
       editOpener.current = null;
+      setLinkFallback(false);
       lastScreen.current = s.screen;
       setPlaying(false);
       setPicking(null);
