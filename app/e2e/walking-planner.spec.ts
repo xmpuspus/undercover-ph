@@ -15,9 +15,11 @@ async function openTrip(page: Page) {
   await expect(page.getByRole("button", { name: "Compare departures" })).toBeVisible({ timeout: 60_000 });
 }
 
-test("compares half-hour departures and makes the chosen time the new trip time", async ({ page }) => {
+test("compares half-hour departures and makes the chosen time the new trip time", async ({ page, isMobile }) => {
   await openTrip(page);
+  if (isMobile) await expect(page.getByTestId("map-play")).toBeVisible();
   await page.getByRole("button", { name: "Compare departures" }).click();
+  await expect(page.getByTestId("map-play")).toHaveCount(0);
   const panel = page.getByRole("region", { name: "Compare departure times" });
   await panel.getByLabel("From", { exact: true }).fill("12:00");
   await panel.getByLabel("Until", { exact: true }).fill("16:00");
@@ -41,6 +43,8 @@ test("compares half-hour departures and makes the chosen time the new trip time"
   await panel.getByLabel("Until", { exact: true }).fill("12:00");
   await panel.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(panel.getByRole("alert")).toContainText("in order");
+  await page.getByRole("button", { name: "Compare departures" }).click();
+  if (isMobile) await expect(page.getByTestId("map-play")).toBeVisible();
 });
 
 test("models drawn cover, exposes both route results, and restores the baseline on reset", async ({ page }) => {
