@@ -1,7 +1,7 @@
 import { Component, Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AREA_LABELS, CBD_CENTER, DEFAULT_AREA, NIGHT_ALT_DEG, SUGGESTED } from "./config";
 import type { Advisory, AreaInfo, Endpoint, Mode, Place, Result, Route, Weather } from "./types";
-import { MAX_SNAP_M, findRoutes, loadData, loadShadeDate, searchPlaces, snapToNode, type Data } from "./lib/routerClient";
+import { MAX_SNAP_M, MAX_VERTICES, findRoutes, footprintError, loadData, loadShadeDate, proposedEdgeCover, searchPlaces, snapToNode, type CoverKind, type Data, type Footprint, type Point, type Query } from "./lib/routerClient";
 import { areaBase, loadAdvisory, loadAreas, loadPlaceIndex, loadWeather } from "./lib/data";
 import { progressFetch, progressLabel, type LoadProgress } from "./lib/loadProgress";
 import { keepOfflineArea } from "./lib/offline";
@@ -27,6 +27,8 @@ import { PauseIcon, PlayIcon } from "./components/Icons";
 import { nowLabel, nowSlot } from "./lib/nowSlot";
 import { decodeEndpoint, encodeEndpoint, hashFor, hhmmToMinute, minuteToHHMM, MY_LOCATION, tripFromHash, type TripParams } from "./lib/tripUrl";
 import JogPanel from "./components/JogPanel";
+import { CoverPlanner, DepartureComparison } from "./components/WalkingPlanner";
+import { recommendedRoute } from "./lib/walkPlanning";
 import type { Loop } from "./lib/jog/types";
 import { networkOf, snapJogStart } from "./lib/jog/network";
 import { locate } from "./lib/jog/location";
@@ -134,6 +136,10 @@ export default function App() {
   // The advisory as fetched from the region's page. The cities it names for this area come from it below.
   const [pageAdvisory, setPageAdvisory] = useState<Advisory | null>(null);
   const [buildingsLoading, setBuildingsLoading] = useState(true);
+  const [planning, setPlanning] = useState<"departures" | "cover" | null>(null);
+  const [draft, setDraft] = useState<Footprint | null>(null);
+  const [proposals, setProposals] = useState<Footprint[]>([]);
+  const [proposalMessage, setProposalMessage] = useState("");
 
   // A link with a start or end in its fragment opens straight on that trip, once its area has loaded.
   const [initialTrip] = useState(() => {
@@ -157,6 +163,12 @@ export default function App() {
   const [lastArea, setLastArea] = useState<string | null>(initialTrip ? (initialTrip.area ?? DEFAULT_AREA) : null);
   const areaId = running ? jogStart?.area ?? lastArea : to?.area ?? from?.area ?? lastArea;
   const data = areaId ? (bundles[areaId] ?? null) : null;
+  useEffect(() => {
+    setProposals([]);
+    setDraft(null);
+    setProposalMessage("");
+    setPlanning(null);
+  }, [areaId]);
   const crossArea = !!from && !!to && from.area !== to.area;
   // Ends in two areas still route when one area's graph holds both. Only a trip no graph holds gets the message.
   const shared = crossArea && from && to && areas ? sharedArea(areas, from, to) : null;
@@ -522,14 +534,10 @@ export default function App() {
   );
   const deferred = useDeferredValue(routeInput);
   const routing = deferred !== routeInput;
-  const routed = useMemo<{ result: Result | null; error: string | null }>(() => {
+  const walkQuery = useMemo<Query | null>(() => {
     const { data, area, from, to, dateIdx, bucketIdx, mode, stepFree, includeUnchecked, minute, stage, ready } = deferred;
-    if (!data || !ready || !from || !to || stage === "landing") return { result: null, error: null };
-    // Routes stay inside one area: a start or end from another area's graph has no node here.
-    if (from.area !== area || to.area !== area) return { result: null, error: null };
-    if (from.node === to.node) return { result: null, error: "Start and end are the same point. Pick a different start or end." };
-    try {
-      const result = findRoutes(data, {
+    if (!data || !ready || !from || !to || stage === "landing" || from.area !== area || to.area !== area) return null;
+    return {
         from: from.node,
         to: to.node,
         dateIdx,
@@ -540,13 +548,19 @@ export default function App() {
         departMin: minute,
         from_snap_m: from.snap_m ?? undefined,
         to_snap_m: to.snap_m ?? undefined,
-      });
+    };
+  }, [deferred]);
+  const routed = useMemo<{ result: Result | null; error: string | null }>(() => {
+    if (!deferred.data || !walkQuery) return { result: null, error: null };
+    if (walkQuery.from === walkQuery.to) return { result: null, error: "Start and end are the same point. Pick a different start or end." };
+    try {
+      const result = findRoutes(deferred.data, walkQuery);
       return { result, error: null };
     } catch (e) {
       console.error(e);
       return { result: null, error: "The app could not plan this route. Change the start or end, or reload the page." };
     }
-  }, [deferred]);
+  }, [deferred.data, walkQuery]);
   // A stale result from before the start moved to another area never shows beside the one-area message.
   const result = crossArea ? null : routed.result;
 
@@ -577,11 +591,22 @@ export default function App() {
   const view: "dest" | "trip" | "results" | "steps" =
     !to && active !== "from" ? "dest" : active || !from || !to ? "trip" : showSteps ? "steps" : "results";
   const screen: Screen = stage === "landing" ? "landing" : running ? "run" : stage === "navigate" ? "navigate" : view;
+  const showPlanning = screen === "results" && !crossArea && !!result && !!walkQuery && !!deferred.data;
+  const showCover = showPlanning && !!current && planning === "cover";
+  const drawing = showCover ? draft : null;
+  const added = useMemo(() => data ? proposedEdgeCover(data, proposals) : null, [data, proposals]);
+  const scenario = useMemo(() => {
+    if (!showCover || !deferred.data || deferred.data !== data || !walkQuery || !added?.size) return null;
+    return findRoutes(data, { ...walkQuery, proposedCover: added });
+  }, [showCover, deferred.data, data, walkQuery, added]);
+  const proposedRoute = scenario ? recommendedRoute(scenario) : undefined;
   // While a start or end is being edited the old route is hidden; the kept end stays as a marker.
   const editing = stage === "plan" && (view === "dest" || view === "trip");
   const mapRoutes = useMemo(
-    () => (running || stage === "landing" || editing ? [] : stage === "navigate" && current ? [current] : display),
-    [running, stage, editing, current, display],
+    () => (running || stage === "landing" || editing ? [] :
+      showCover && display[preselect] ? [display[preselect]] :
+      stage === "navigate" && current ? [current] : display),
+    [running, stage, editing, current, display, showCover, preselect],
   );
 
   // Search covers every area. Within a tier, places in the other end's area come first.
@@ -729,7 +754,42 @@ export default function App() {
 
   const onPick = (pl: Place) => assign(editingField, placeEndpoint(pl));
 
+  const addCorner = ([lon, lat]: Point) => {
+    if (!draft) return;
+    if (draft.points.length >= MAX_VERTICES) {
+      setProposalMessage(`A footprint can have up to ${MAX_VERTICES} corners.`);
+      return;
+    }
+    setDraft({ ...draft, points: [...draft.points, [lon, lat]] });
+    setProposalMessage("");
+  };
+  const applyFootprint = () => {
+    if (!draft || !data) return;
+    const error = footprintError(draft.points, data);
+    if (error) {
+      setProposalMessage(error);
+      return;
+    }
+    if (!proposedEdgeCover(data, [draft]).size) {
+      setProposalMessage("The footprint misses the mapped ground-level paths. Move it onto a sidewalk or walking path.");
+      return;
+    }
+    setProposals((prev) => [...prev, draft]);
+    setProposalMessage("");
+    setDraft(null);
+  };
+  const resetProposal = () => {
+    setDraft(null);
+    setProposals([]);
+    setProposalMessage("");
+  };
+  const togglePlanning = (panel: "departures" | "cover") => {
+    setPlanning((active) => active === panel ? null : panel);
+    setPlaying(false);
+  };
+
   const onMapClick = (lon: number, lat: number) => {
+    if (drawing) return addCorner([lon, lat]);
     if (stage !== "plan" || (running ? !!jogLoop : view === "results" || view === "steps")) return;
     pickPoint(editingField, lon, lat, "Point on map");
   };
@@ -1081,7 +1141,7 @@ export default function App() {
             areas={areas}
             coverBbox={null}
             routes={mapRoutes}
-            selected={stage === "navigate" ? 0 : selected}
+            selected={stage === "navigate" || showCover ? 0 : selected}
             mode={routeMode}
             nightState={night}
             from={stage === "landing" ? null : running ? jogStart : from}
@@ -1089,7 +1149,10 @@ export default function App() {
             insets={insets}
             stage={stage}
             focus={focus}
-            showCallouts={!running && stage === "plan" && (view === "results" || (view === "steps" && desktop))}
+            showCallouts={!showCover && !running && stage === "plan" && (view === "results" || (view === "steps" && desktop))}
+            coverFootprints={showCover ? proposals : undefined}
+            coverDraft={drawing}
+            proposedRoute={proposedRoute?.coords}
             fitKey={fitKey}
             onMapClick={onMapClick}
             onBearing={setMapBearing}
@@ -1347,7 +1410,7 @@ export default function App() {
                         </button>
                       </div>
                     )}
-                    {!crossArea && result && (result.state === "no_route" || result.state === "outside") && (
+                    {!crossArea && result && planning !== "departures" && (result.state === "no_route" || result.state === "outside") && (
                       <StateMessage
                         result={result}
                         onEdit={() => editField("from")}
@@ -1361,7 +1424,28 @@ export default function App() {
                       />
                     )}
                     {!crossArea && data && timeSet && shadeReady && routing && !result && !routed.error && view === "results" && <Pending text="Finding routes..." />}
-                    {result && current && view === "results" && !desktop && !sheetFull && (
+                    {showPlanning && (
+                      <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Walking planner tools">
+                        <button type="button" className="min-h-10 rounded-lg border border-white bg-white px-3 text-sm font-medium text-brand shadow-sm aria-pressed:bg-blue-100"
+                          aria-pressed={planning === "departures"} onClick={() => togglePlanning("departures")}>Compare departures</button>
+                        <button type="button" className="min-h-10 rounded-lg border border-white bg-white px-3 text-sm font-medium text-brand shadow-sm aria-pressed:bg-blue-100"
+                          aria-pressed={planning === "cover"} disabled={!current} onClick={() => togglePlanning("cover")}>Plan shade and shelter</button>
+                      </div>
+                    )}
+                    {showPlanning && deferred.data && walkQuery && result && (planning === "departures" ? (
+                      <DepartureComparison key={`${deferred.area}:${walkQuery.dateIdx}`} data={deferred.data} query={walkQuery} onPick={pickBucket} />
+                    ) : showCover ? (
+                      <CoverPlanner data={deferred.data} query={walkQuery} baseline={result} scenario={scenario}
+                        count={proposals.length} matchedEdges={added?.size ?? 0} draft={drawing} mapReady={mapReady}
+                        message={proposalMessage} onStart={(kind: CoverKind) => { setDraft({ kind, points: [] }); setProposalMessage(""); }}
+                        onAdd={addCorner} onUndo={() => {
+                          setProposalMessage("");
+                          if (draft) setDraft({ ...draft, points: draft.points.slice(0, -1) });
+                          else setProposals((prev) => prev.slice(0, -1));
+                        }}
+                        onFinish={applyFootprint} onCancel={() => { setDraft(null); setProposalMessage(""); }} onReset={resetProposal} />
+                    ) : null)}
+                    {!planning && result && current && view === "results" && !desktop && !sheetFull && (
                       <div className={`transition-opacity motion-reduce:transition-none ${routing ? "opacity-60" : ""}`} aria-busy={routing}>
                         <RoutePeek
                           d={current}
@@ -1375,7 +1459,7 @@ export default function App() {
                         />
                       </div>
                     )}
-                    {result && current && view === "results" && (desktop || sheetFull) && (
+                    {!planning && result && current && view === "results" && (desktop || sheetFull) && (
                       <div className={`transition-opacity motion-reduce:transition-none ${routing ? "opacity-60" : ""}`} aria-busy={routing}>
                       <RouteCard
                         display={display}

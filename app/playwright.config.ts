@@ -17,7 +17,7 @@ export default defineConfig({
   projects: [
     { name: "chromium", testIgnore: /phone\.spec\.ts/, use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } },
     // Most walkers use a phone, so the phone layout has its own run.
-    { name: "phone", testMatch: /phone\.spec\.ts/, use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 } } },
+    { name: "phone", testMatch: /(?:phone|walking-planner)\.spec\.ts/, use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 } } },
   ],
   webServer: {
     // A production build, so no dev-server reload can interrupt the flow. It goes to its own folder,

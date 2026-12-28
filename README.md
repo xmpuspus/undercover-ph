@@ -136,6 +136,16 @@ Like Singapore's version, the app returns three walks. They are the shortest wal
 </tr>
 </table>
 
+## Compare departure times and test proposed cover
+
+Plan a walk and select **Compare departures**. Choose a time window for the selected date. Each row shows the walk time and modeled minutes in sun or without a roof. Select a row to use that half-hour for the trip. Missing shade files and low sun have their own labels.
+
+Open **Plan shade and shelter** to see what a cover proposal could change. Choose tree shade or a roof, tap the footprint corners in order on the map, and apply the footprint. Coordinates can also be entered with the keyboard. Compare the current and proposed routes for the same trip. Undo corners as you draw, undo applied footprints one at a time, or select **Reset** to clear the proposal. The shapes stay in the current tab.
+
+The estimate clips the footprint to mapped ground-level paths. Tree shade reduces modeled daytime exposure. A proposed roof also counts as rain shelter. The router counts overlap between footprints once.
+
+The shade dataset holds percentages for whole path segments. The router applies the existing shade percentage to the part outside the footprint. Opening hours, crossings and access preferences still control the route. Check the site before making a construction decision.
+
 ## What is in this repo
 
 - `app/` is the web app (Vite, React, TypeScript, MapLibre GL). Its router is in `app/src/lib/router/` and is a custom A* search with access, opening-hours, side-of-street, and night rules. Unit tests cover it.

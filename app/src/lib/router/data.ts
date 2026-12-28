@@ -240,6 +240,7 @@ export function buildData(raw: RawFiles): Data {
   const edgeV = new Int32Array(E);
   const edgeLen = new Float64Array(E);
   const edgeFlags = new Uint16Array(E);
+  const edgeNonGround = new Uint8Array(E);
   const edgeRoutable = new Uint8Array(E);
   const edgeHours = new Int32Array(E);
   const edgeName: (string | null)[] = new Array<string | null>(E);
@@ -270,6 +271,7 @@ export function buildData(raw: RawFiles): Data {
       incompleteEdges.add(e);
     }
     edgeFlags[e] = r.flags ?? 0;
+    if (r.level != null && String(r.level).trim() !== "" && Number(r.level) !== 0) edgeNonGround[e] = 1;
     edgeRoutable[e] = r.routable === true ? 1 : 0;
     edgeHours[e] = typeof r.hours_idx === "number" && r.hours_idx >= 0 && r.hours_idx < raw.hours.length ? r.hours_idx : -1;
     edgeName[e] = r.name ?? null;
@@ -349,6 +351,7 @@ export function buildData(raw: RawFiles): Data {
     edgeV,
     edgeLen,
     edgeFlags,
+    edgeNonGround,
     edgeRoutable,
     edgeHours,
     edgeName,

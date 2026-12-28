@@ -20,6 +20,8 @@ export interface Query {
   departMin: number;
   /** Snap distance of the start point. Over 150 m gives state "outside". */
   from_snap_m?: number;
+  /** Optional cover from the current planning scenario, indexed by graph edge order. */
+  proposedCover?: ReadonlyMap<number, { roof: number; shade: number }>;
   /** Snap distance of the end point. Over 150 m gives state "outside". */
   to_snap_m?: number;
 }
@@ -255,6 +257,8 @@ export interface Data {
   edgeV: Int32Array;
   edgeLen: Float64Array;
   edgeFlags: Uint16Array;
+  /** Ground-cover proposals skip edges explicitly mapped on another level. */
+  edgeNonGround?: Uint8Array;
   /** 1 when routable == true. */
   edgeRoutable: Uint8Array;
   /** hours.json index, or -1. */

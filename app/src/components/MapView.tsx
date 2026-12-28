@@ -15,6 +15,7 @@ import { rectsOutline, type Rect as AreaRect } from "../lib/areaOutline";
 import { MoonIcon, SunIcon, UmbrellaIcon } from "./Icons";
 import type { Loop } from "../lib/jog/types";
 import JogLayer from "./JogLayer";
+import type { Footprint } from "../lib/routerClient";
 
 export interface Insets {
   top: number;
@@ -31,6 +32,9 @@ export interface Focus {
 
 interface Props {
   jogLoop?: Loop | null;
+  coverFootprints?: Footprint[];
+  coverDraft?: Footprint | null;
+  proposedRoute?: [number, number][];
   // Sky, light and building colours for the chosen hour. theme.dark picks the night basemap.
   theme: SkyTheme;
   // Replaced by buildingTiles. Kept so older callers compile; a GeoJSON URL here is ignored.
@@ -232,6 +236,24 @@ export default function MapView(p: Props) {
     (map.getSource("hb-hl") as Src | undefined)?.setData(h && drawn.current >= 1 ? { type: "FeatureCollection", features: [line(h.coords, { color: h.color })] } : EMPTY);
   }
 
+  function syncCover() {
+    const map = mapRef.current;
+    if (!map || !ready.current) return;
+    const { coverFootprints = [], coverDraft, proposedRoute } = props.current;
+    const features: GeoJSON.Feature[] = coverFootprints.map(({ kind, points }) => ({
+      type: "Feature",
+      properties: { kind },
+      geometry: { type: "Polygon", coordinates: [[...points, points[0]]] },
+    }));
+    if (coverDraft) {
+      const { points, kind } = coverDraft;
+      for (const point of points) features.push({ type: "Feature", properties: { kind }, geometry: { type: "Point", coordinates: point } });
+      if (points.length > 1) features.push(line(points, { kind }));
+    }
+    (map.getSource("hb-cover") as Src | undefined)?.setData({ type: "FeatureCollection", features });
+    (map.getSource("hb-proposed-route") as Src | undefined)?.setData(proposedRoute && proposedRoute.length > 1 ? line(proposedRoute, {}) : EMPTY);
+  }
+
   // Push current data into the map sources. Safe to call before the style loads; it waits.
   function sync() {
     const map = mapRef.current;
@@ -239,6 +261,7 @@ export default function MapView(p: Props) {
     const q = props.current;
     (map.getSource("hb-alt") as Src | undefined)?.setData(routeRef.current.alt);
     syncSelected();
+    syncCover();
     const o = outlineRef.current;
     (map.getSource("hb-pilot") as Src | undefined)?.setData(o && q.stage === "plan" ? o : EMPTY);
     groundShadows.current?.set(sunOf(q), shadowsOn(q));
@@ -287,7 +310,7 @@ export default function MapView(p: Props) {
     // One tile set for every area: the map fetches only the tiles in view, by range request.
     if (!map.getSource(BUILDINGS_SOURCE)) map.addSource(BUILDINGS_SOURCE, { type: "vector", url: tilesUrl(props.current.buildingTiles, "buildings.pmtiles") });
     if (!map.getSource(TREES_SOURCE)) map.addSource(TREES_SOURCE, { type: "vector", url: tilesUrl(props.current.treeTiles, "trees.pmtiles") });
-    for (const id of ["hb-pilot", "hb-alt", "hb-sel", "hb-sel-full", "hb-hl"]) {
+    for (const id of ["hb-pilot", "hb-alt", "hb-sel", "hb-sel-full", "hb-hl", "hb-cover", "hb-proposed-route"]) {
       if (!map.getSource(id)) map.addSource(id, { type: "geojson", data: EMPTY });
     }
     map.addLayer(
@@ -327,6 +350,15 @@ export default function MapView(p: Props) {
     );
     if (dark) nightLabels(map, layers);
     const round = { "line-join": "round", "line-cap": "round" } as const;
+    const coverColor = ["match", ["get", "kind"], "roof", "#0369a1", "#047857"] as maplibregl.ExpressionSpecification;
+    map.addLayer({ id: "hb-cover-fill", type: "fill", source: "hb-cover",
+      filter: ["==", ["geometry-type"], "Polygon"],
+      paint: { "fill-color": coverColor, "fill-opacity": 0.34 } });
+    map.addLayer({ id: "hb-cover-outline", type: "line", source: "hb-cover", layout: round,
+      paint: { "line-color": coverColor, "line-width": 3 } });
+    map.addLayer({ id: "hb-cover-vertices", type: "circle", source: "hb-cover",
+      filter: ["==", ["geometry-type"], "Point"],
+      paint: { "circle-color": coverColor, "circle-radius": 5, "circle-stroke-width": 2, "circle-stroke-color": "#ffffff" } });
     // Alternate routes sit 3 px to one side, so a shared stretch shows both lines.
     const off = { "line-offset": 3 } as const;
     map.addLayer({ id: "hb-alt-casing", type: "line", source: "hb-alt", layout: round, paint: { "line-color": "#ffffff", "line-width": zw(11), "line-opacity": 0.95, ...off } });
@@ -364,6 +396,10 @@ export default function MapView(p: Props) {
     // A stretch picked on the route ribbon: a wide halo with the stretch's colour on top.
     map.addLayer({ id: "hb-hl-halo", type: "line", source: "hb-hl", layout: round, paint: { "line-color": COLORS.ink, "line-width": zw(17), "line-opacity": 0.85 } });
     map.addLayer({ id: "hb-hl-line", type: "line", source: "hb-hl", layout: round, paint: { "line-color": ["get", "color"], "line-width": zw(10) } });
+    map.addLayer({ id: "hb-proposed-casing", type: "line", source: "hb-proposed-route", layout: round,
+      paint: { "line-color": "#ffffff", "line-width": zw(7), "line-dasharray": [2, 1.7], "line-offset": 5 } });
+    map.addLayer({ id: "hb-proposed-line", type: "line", source: "hb-proposed-route", layout: round,
+      paint: { "line-color": "#00796b", "line-width": zw(5), "line-dasharray": [2, 1.7], "line-offset": 5 } });
   }
 
   // Runs on mount only, so the component keeps one map. The effects below apply later prop changes.
@@ -460,6 +496,10 @@ export default function MapView(p: Props) {
       });
     });
     map.on("click", (e) => {
+      if (props.current.coverDraft) {
+        props.current.onMapClick(e.lngLat.lng, e.lngLat.lat);
+        return;
+      }
       const ids = ["hb-alt", "hb-alt-dash"].filter((id) => map.getLayer(id));
       const hits = ids.length ? map.queryRenderedFeatures(e.point, { layers: ids }) : [];
       const idx = hits[0]?.properties?.idx;
@@ -472,7 +512,7 @@ export default function MapView(p: Props) {
     map.on("mousemove", (e) => {
       const ids = ["hb-alt", "hb-alt-dash"].filter((id) => map.getLayer(id));
       const hit = ids.length ? map.queryRenderedFeatures(e.point, { layers: ids }).length > 0 : false;
-      map.getCanvas().style.cursor = hit || props.current.stage === "plan" ? "pointer" : "";
+      map.getCanvas().style.cursor = props.current.coverDraft ? "crosshair" : hit || props.current.stage === "plan" ? "pointer" : "";
     });
     return () => {
       groundShadows.current?.remove();
@@ -519,6 +559,7 @@ export default function MapView(p: Props) {
   }, [routeData.key]);
 
   useEffect(sync, [routeData, outline, p.stage]);
+  useEffect(syncCover, [p.coverFootprints, p.coverDraft, p.proposedRoute]);
   // A new hour or the Shadows switch: redraw the ground shadows.
   useEffect(() => groundShadows.current?.set(sun, shadows), [sun?.[0], sun?.[1], shadows]);
   useEffect(syncSelected, [p.highlight]);

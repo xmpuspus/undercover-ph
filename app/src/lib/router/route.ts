@@ -73,7 +73,9 @@ function buildSpec(data: Data, q: Query, cover: CoverMode, includeUnchecked: boo
       (data.edgeRoutable[e] || includeUnchecked) && !(stepFree && f & STEPS) && (ignoreHours || hi < 0 || openAt(data, hi, q.dateIdx, q.departMin))
         ? 1
         : 0;
-    if (f & SHELTERED) {
+    if (q.proposedCover?.has(e)) {
+      exposure[e] = edgeCover(data, q, e, q.bucketIdx, cover, false, false).exposed / (data.edgeLen[e] || 1);
+    } else if (f & SHELTERED) {
       exposure[e] = 0;
     } else if (cover === "roof") {
       exposure[e] = 1;
@@ -118,16 +120,26 @@ interface EdgeCover {
  * route card uses the bucket at the time the walker reaches each edge: departMin + elapsed walking time.
  */
 function coverAt(data: Data, q: Query, e: number, arriveMin: number, cover: CoverMode, night: boolean): EdgeCover {
-  const L = data.edgeLen[e];
   const bucket = bucketAt(data, q.bucketIdx, arriveMin);
-  const dark = night || isNight(data, q.dateIdx, bucket);
+  return edgeCover(data, q, e, bucket, cover, night || isNight(data, q.dateIdx, bucket), night);
+}
+
+function edgeCover(data: Data, q: Query, e: number, bucket: number, cover: CoverMode, dark: boolean, night: boolean): EdgeCover {
+  const L = data.edgeLen[e];
   if (data.edgeFlags[e] & SHELTERED) return { roof: L, building: 0, tree: 0, sun: 0, exposed: 0, dark };
+  const added = q.proposedCover?.get(e);
+  const roof = L * (added?.roof ?? 0);
+  const drawnShade = dark ? 0 : L * (added?.shade ?? 0);
   const sh = dark ? null : shadeAt(data, q.dateIdx, bucket, e);
-  const building = sh ? (L * sh[0]) / 100 : 0;
-  const tree = sh ? (L * sh[1]) / 100 : 0;
-  const sun = L - building - tree;
-  const exposed = night ? 0 : cover === "shade" ? (dark ? 0 : sun) : L;
-  return { roof: 0, building, tree, sun, exposed, dark };
+  // Existing modeled shade has edge-wide percentages. Apply those to the remaining length,
+  // since the data does not locate their overlap with the drawn footprint.
+  const remaining = Math.max(0, L - roof - drawnShade);
+  const building = sh ? (remaining * sh[0]) / 100 : 0;
+  const existingTrees = sh ? (remaining * sh[1]) / 100 : 0;
+  const tree = existingTrees + drawnShade;
+  const sun = Math.max(0, remaining - building - existingTrees);
+  const exposed = night ? 0 : cover === "shade" ? (dark ? 0 : sun) : L - roof;
+  return { roof, building, tree, sun, exposed, dark };
 }
 
 /**
@@ -228,7 +240,7 @@ function makeRoute(
 
     let kind: SegKind;
     if (!data.edgeRoutable[e]) kind = "unchecked";
-    else if (cv.roof > 0) kind = "roof";
+    else if (cv.roof >= L / 2 && cv.roof > 0) kind = "roof";
     else if (cover === "shade" && !cv.dark && cv.building + cv.tree >= L / 2) kind = cv.building >= cv.tree ? "building" : "tree";
     else kind = "sun";
     const last = segments[segments.length - 1];
@@ -277,7 +289,7 @@ function makeRoute(
     minutes: length > 0 ? Math.ceil(length / WALK_M_PER_MIN - 1e-9) : 0,
     covered_pct: Math.floor(coveredPct + 1e-9),
     sun_minutes: Math.max(0, Math.ceil((exposedM / WALK_M_PER_MIN) * 10 - 1e-9)) / 10,
-    longest_unroofed_minutes: q.mode === "rain" ? longestRoofGap(data, trips) : undefined,
+    longest_unroofed_minutes: q.mode === "rain" && !q.proposedCover?.size ? longestRoofGap(data, trips) : undefined,
     split: { roof_m: Math.round(roofM), building_m: Math.round(buildingM), tree_m: Math.round(treeM), sun_m: Math.round(sunM) },
     segments,
     steps: buildSteps(data, trips, q.dateIdx),
