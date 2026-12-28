@@ -26,12 +26,34 @@ jobs:
           SITE: https://undercover.ph
         run: |
           python3 - <<'EOF'
-          import json, os, sys, time, urllib.request
-          from datetime import datetime, timedelta, timezone
+          import json, os, re, sys, time, urllib.request
+          from datetime import date, datetime, timedelta, timezone
 
           site = os.environ["SITE"]
           now = datetime.now(timezone(timedelta(hours=8))).date()
-          today, last_ok = now.isoformat(), (now + timedelta(days=3)).isoformat()
+          today = now.isoformat()
+          required = [(now + timedelta(days=n)).isoformat() for n in range(4)]
+
+          def area_ids(registry):
+              areas = registry.get("areas") if isinstance(registry, dict) else None
+              if not isinstance(areas, list) or not areas:
+                  sys.exit("areas.json must list at least one area")
+              ids = []
+              for area in areas:
+                  key = area.get("id") if isinstance(area, dict) else None
+                  if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", key) or key in ids:
+                      sys.exit("areas.json contains an invalid or duplicate area id")
+                  ids.append(key)
+              return ids
+
+          def valid_dates(dates):
+              if not isinstance(dates, list):
+                  return False
+              try:
+                  return (all(isinstance(d, str) and date.fromisoformat(d).isoformat() == d for d in dates)
+                          and dates == sorted(set(dates)))
+              except ValueError:
+                  return False
 
           def get(path):
               req = urllib.request.Request(f"{site}{path}?cb={int(time.time())}", headers={"Cache-Control": "no-cache"})
@@ -40,17 +62,22 @@ jobs:
 
           # Every area has its own manifest and shade marker since the app moved to areas on 2026-10-22.
           _, body = get("/data/areas.json")
-          ids = [a["id"] for a in json.loads(body)["areas"]]
+          ids = area_ids(json.loads(body))
           stale = []
           for i in ids:
               _, body = get(f"/data/areas/{i}/manifest.json")
-              dates = json.loads(body).get("dates") or []
+              manifest = json.loads(body)
+              dates = manifest.get("dates") if isinstance(manifest, dict) else None
               kind, _ = get(f"/data/areas/{i}/READY.shade")
+              if not valid_dates(dates):
+                  stale.append(f"{i} has invalid manifest dates")
+                  continue
+              missing = [d for d in required if d not in dates]
               print(f"{i}: dates {dates[:1]} to {dates[-1:]}")
               if "text/html" in kind:
                   stale.append(f"{i} has no READY.shade")
-              elif not dates or today not in dates or dates[-1] < last_ok:
-                  stale.append(f"{i} covers {dates[:1]} to {dates[-1:]}")
+              elif missing:
+                  stale.append(f"{i} missing {', '.join(missing)}")
           if stale:
               sys.exit(f"Shade for {today} with 4 days left is missing in {len(stale)} of {len(ids)} areas: {', '.join(stale)}. The daily rebuilds did not deploy.")
           print("live data is current")
