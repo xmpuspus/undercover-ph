@@ -1515,7 +1515,7 @@ export default function App() {
         )}
 
         {/* Phones: Play as a round map button above the sheet, as map apps place their map controls. */}
-        {!running && stage === "plan" && !desktop && view === "results" && !sheetFull && current && daySlots.length > 1 && (
+        {!running && stage === "plan" && !desktop && view === "results" && !sheetFull && !planning && current && daySlots.length > 1 && (
           <button
             type="button"
             data-scrubber
