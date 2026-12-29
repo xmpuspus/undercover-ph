@@ -496,7 +496,7 @@ export default function MapView(p: Props) {
       });
     });
     map.on("click", (e) => {
-      if (props.current.coverDraft) {
+      if (props.current.coverFootprints) {
         props.current.onMapClick(e.lngLat.lng, e.lngLat.lat);
         return;
       }
@@ -512,7 +512,7 @@ export default function MapView(p: Props) {
     map.on("mousemove", (e) => {
       const ids = ["hb-alt", "hb-alt-dash"].filter((id) => map.getLayer(id));
       const hit = ids.length ? map.queryRenderedFeatures(e.point, { layers: ids }).length > 0 : false;
-      map.getCanvas().style.cursor = props.current.coverDraft ? "crosshair" : hit || props.current.stage === "plan" ? "pointer" : "";
+      map.getCanvas().style.cursor = props.current.coverFootprints ? "crosshair" : hit || props.current.stage === "plan" ? "pointer" : "";
     });
     return () => {
       groundShadows.current?.remove();

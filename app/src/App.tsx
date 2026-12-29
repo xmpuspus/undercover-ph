@@ -1,7 +1,7 @@
 import { Component, Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AREA_LABELS, CBD_CENTER, DEFAULT_AREA, NIGHT_ALT_DEG, SUGGESTED } from "./config";
 import type { Advisory, AreaInfo, Endpoint, Mode, Place, Result, Route, Weather } from "./types";
-import { MAX_SNAP_M, MAX_VERTICES, findRoutes, footprintError, loadData, loadShadeDate, proposedEdgeCover, searchPlaces, snapToNode, type CoverKind, type Data, type Footprint, type Point, type Query } from "./lib/routerClient";
+import { MAX_FOOTPRINTS, MAX_SNAP_M, MAX_VERTICES, findRoutes, footprintError, loadData, loadShadeDate, proposedEdgeCover, searchPlaces, snapToNode, type CoverKind, type Data, type Footprint, type Point, type Query } from "./lib/routerClient";
 import { areaBase, loadAdvisory, loadAreas, loadPlaceIndex, loadWeather } from "./lib/data";
 import { progressFetch, progressLabel, type LoadProgress } from "./lib/loadProgress";
 import { keepOfflineArea } from "./lib/offline";
@@ -138,6 +138,7 @@ export default function App() {
   const [buildingsLoading, setBuildingsLoading] = useState(true);
   const [planning, setPlanning] = useState<"departures" | "cover" | null>(null);
   const [draft, setDraft] = useState<Footprint | null>(null);
+  const [coverKind, setCoverKind] = useState<CoverKind>("shade");
   const [proposals, setProposals] = useState<Footprint[]>([]);
   const [proposalMessage, setProposalMessage] = useState("");
 
@@ -359,9 +360,9 @@ export default function App() {
       if (!manifest) return [];
       return manifest.buckets_min
         .map((min, idx) => ({ min, idx, night: (manifest.sun?.[d]?.[idx]?.[0] ?? 90) <= NIGHT_ALT_DEG }))
-        .filter((b) => d !== clock.date || b.min >= clock.minute);
+        .filter((b) => datesPassed || d !== clock.date || b.min >= clock.minute);
     },
-    [manifest, clock],
+    [manifest, clock, datesPassed],
   );
   const hoursFor = useCallback((d: string) => {
     const slots = bucketsFor(d);
@@ -374,7 +375,7 @@ export default function App() {
   }, [bucketsFor, running, manifest, clock]);
   const bucketOpts = useMemo(() => hoursFor(date), [hoursFor, date]);
 
-  // Hour scrubber: step through the day's daylight slots every 700 ms. Any tap outside the button stops it.
+  // Keep the phone time menu accessible during playback. Selecting a time stops the clock.
   const bucketRef = useRef(bucketIdx);
   bucketRef.current = bucketIdx;
   const daySlots = useMemo(() => bucketOpts.filter((b) => !b.night), [bucketOpts]);
@@ -429,13 +430,13 @@ export default function App() {
       if (!day) continue;
       setDateIdx(d.idx);
       setBucketIdx(day.idx);
-      setNowNote({ text: `${lead} The app plans the route for ${dateLabel(d.date, clock.date)} ${fmtMinute(day.min, true)}, the next time with shade data.`, dateIdx: d.idx, bucketIdx: day.idx });
+      setNowNote(datesPassed ? null : { text: `${lead} The app plans the route for ${dateLabel(d.date, clock.date)} ${fmtMinute(day.min, true)}, the next time with shade data.`, dateIdx: d.idx, bucketIdx: day.idx });
       return;
     }
     const first = dateOpts[0];
     setDateIdx(first.idx);
     setBucketIdx(bucketsFor(first.date)[0]?.idx ?? 0);
-  }, [manifest, dateOpts, bucketsFor, clock]);
+  }, [manifest, dateOpts, bucketsFor, clock, datesPassed]);
   const goNow = () => {
     setLinkFallback(false);
     applyNow();
@@ -452,6 +453,7 @@ export default function App() {
     setBucketIdx(i);
   };
   const pickDate = (idx: number) => {
+    setPlaying(false);
     setLinkFallback(false);
     setNowAt(null);
     setDateIdx(idx);
@@ -754,13 +756,19 @@ export default function App() {
 
   const onPick = (pl: Place) => assign(editingField, placeEndpoint(pl));
 
-  const addCorner = ([lon, lat]: Point) => {
-    if (!draft) return;
-    if (draft.points.length >= MAX_VERTICES) {
+  const addCorner = (point: Point) => {
+    if (proposals.length >= MAX_FOOTPRINTS) {
+      setProposalMessage(`Undo a footprint before adding another. The limit is ${MAX_FOOTPRINTS}.`);
+      return;
+    }
+    if (draft && draft.points.length >= MAX_VERTICES) {
       setProposalMessage(`A footprint can have up to ${MAX_VERTICES} corners.`);
       return;
     }
-    setDraft({ ...draft, points: [...draft.points, [lon, lat]] });
+    setDraft((previous) => {
+      const next = previous ?? { kind: coverKind, points: [] };
+      return next.points.length < MAX_VERTICES ? { ...next, points: [...next.points, point] } : next;
+    });
     setProposalMessage("");
   };
   const applyFootprint = () => {
@@ -789,7 +797,7 @@ export default function App() {
   };
 
   const onMapClick = (lon: number, lat: number) => {
-    if (drawing) return addCorner([lon, lat]);
+    if (showCover) return addCorner([lon, lat]);
     if (stage !== "plan" || (running ? !!jogLoop : view === "results" || view === "steps")) return;
     pickPoint(editingField, lon, lat, "Point on map");
   };
@@ -848,7 +856,7 @@ export default function App() {
     setActive(f && t ? null : t ? "from" : f ? "to" : null);
     const di = trip.date ? manifest.dates.indexOf(trip.date) : -1;
     const bi = trip.time && trip.time !== "now" ? manifest.buckets_min.indexOf(hhmmToMinute(trip.time)) : -1;
-    if (di >= 0 && bi >= 0 && trip.date! >= clock.date) {
+    if (di >= 0 && bi >= 0 && (datesPassed || trip.date! >= clock.date)) {
       setDateIdx(di);
       setBucketIdx(bi);
     } else {
@@ -1217,12 +1225,13 @@ export default function App() {
                           type="button"
                           data-scrubber
                           onClick={togglePlay}
-                          aria-label={playing ? "Stop playing the day" : "Play the day hour by hour"}
+                          aria-label={playing ? "Stop playing the day" : "Play the day in 30-minute steps"}
                           aria-pressed={playing}
-                          className={`pointer-events-auto grid h-11 w-11 shrink-0 place-items-center rounded-full border shadow-sm ${playing ? "border-brand bg-brand text-white" : "border-slate-200 bg-white text-ink hover:border-slate-300"}`}
+                          className={`pointer-events-auto flex h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium shadow-sm ${playing ? "border-brand bg-brand text-white" : "border-slate-200 bg-white text-ink hover:border-slate-300"}`}
                           data-testid="scrubber"
                         >
                           {playing ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
+                          <span className="hidden lg:inline">{playing ? "Stop" : "Play day"}</span>
                         </button>
                       )}
                     </div>
@@ -1433,11 +1442,15 @@ export default function App() {
                       </div>
                     )}
                     {showPlanning && deferred.data && walkQuery && result && (planning === "departures" ? (
-                      <DepartureComparison key={`${deferred.area}:${walkQuery.dateIdx}`} data={deferred.data} query={walkQuery} onPick={pickBucket} />
+                      <DepartureComparison key={`${deferred.area}:${walkQuery.dateIdx}`} data={deferred.data} query={walkQuery}
+                        earliestMinute={!datesPassed && date === clock.date ? clock.minute : 0}
+                        proposedCover={added?.size ? added : undefined} onPick={pickBucket} />
                     ) : showCover ? (
                       <CoverPlanner data={deferred.data} query={walkQuery} baseline={result} scenario={scenario}
-                        count={proposals.length} matchedEdges={added?.size ?? 0} draft={drawing} mapReady={mapReady}
-                        message={proposalMessage} onStart={(kind: CoverKind) => { setDraft({ kind, points: [] }); setProposalMessage(""); }}
+                        count={proposals.length} matchedEdges={added?.size ?? 0} draft={drawing} mapReady={mapLoaded}
+                        kind={coverKind} onKind={setCoverKind}
+                        playback={!desktop && daySlots.length > 1 ? { playing, onToggle: togglePlay } : null}
+                        message={proposalMessage} onStart={() => { setDraft({ kind: coverKind, points: [] }); setProposalMessage(""); }}
                         onAdd={addCorner} onUndo={() => {
                           setProposalMessage("");
                           if (draft) setDraft({ ...draft, points: draft.points.slice(0, -1) });
@@ -1520,7 +1533,7 @@ export default function App() {
             type="button"
             data-scrubber
             onClick={togglePlay}
-            aria-label={playing ? "Stop playing the day" : "Play the day hour by hour"}
+            aria-label={playing ? "Stop playing the day" : "Play the day in 30-minute steps"}
             aria-pressed={playing}
             className={`absolute right-3 z-20 grid h-12 w-12 place-items-center rounded-full border shadow-card ${playing ? "border-brand bg-brand text-white" : "border-slate-200 bg-white text-ink"}`}
             style={{ bottom: panelH + 4 }}

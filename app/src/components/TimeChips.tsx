@@ -112,6 +112,7 @@ function WhenChip(p: Props) {
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={`Leaving ${label}. Change the time`}
+        data-scrubber
         data-testid="when-chip"
       >
         {p.play?.playing && <PauseIcon size={13} />}
@@ -150,6 +151,7 @@ function WhenChip(p: Props) {
                 }}
                 className="flex min-h-11 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-[14px] text-ink"
                 data-testid="when-play"
+                aria-pressed={p.play.playing}
               >
                 {p.play.playing ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
                 {p.play.playing ? "Stop" : "Play the day"}

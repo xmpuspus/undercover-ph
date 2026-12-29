@@ -43,6 +43,17 @@ test("compares half-hour departures and makes the chosen time the new trip time"
   await panel.getByLabel("Until", { exact: true }).fill("12:00");
   await panel.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(panel.getByRole("alert")).toContainText("in order");
+  await panel.getByLabel("From", { exact: true }).fill("06:00");
+  await panel.getByLabel("Until", { exact: true }).fill("08:30");
+  await panel.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("window has passed");
+  await expect(panel.getByTestId("departure-results")).toHaveCount(0);
+  await panel.getByLabel("Until", { exact: true }).fill("09:30");
+  await panel.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(panel.getByRole("button", { name: /^Leave at / })).toHaveCount(2);
+  await expect(panel.getByRole("button", { name: "Leave at 9 AM" })).toBeVisible();
+  await panel.getByLabel("From", { exact: true }).fill("09:30");
+  await expect(panel.getByTestId("departure-results")).toHaveCount(0);
   await page.getByRole("button", { name: "Compare departures" }).click();
   if (isMobile) await expect(page.getByTestId("map-play")).toBeVisible();
 });
@@ -75,9 +86,79 @@ test("models drawn cover, exposes both route results, and restores the baseline 
   await page.screenshot({ path: test.info().outputPath("proposed-roof.png") });
   const impact = (await result.innerText()).trim();
   await test.info().attach("route results", { contentType: "text/plain", body: impact });
+  await page.getByRole("button", { name: "Compare departures" }).click();
+  const comparison = page.getByRole("region", { name: "Compare departure times" });
+  await comparison.getByRole("button", { name: "Compare", exact: true }).click();
+  const row = comparison.getByRole("row").filter({ has: page.getByRole("button", { name: "Leave at 3 PM", exact: true }) });
+  const option = comparison.getByRole("checkbox", { name: "Include proposed cover" });
+  await expect(option).toBeChecked();
+  if (day === "2026-10-24") await expect(row).toContainText("20 min");
+  await option.uncheck();
+  if (day === "2026-10-24") await expect(row).toContainText("22 min");
+  await page.getByRole("button", { name: "Plan shade and shelter" }).click();
+  await expect(result).toContainText("With proposed cover");
   await panel.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(result).toHaveCount(0);
   await expect(page).toHaveURL(/time=1500/);
   await page.getByRole("button", { name: "Plan shade and shelter" }).click();
   await expect(page.getByTestId("route-peek").or(page.getByTestId("route-card")).first()).toBeVisible();
+});
+
+test("the first map tap starts the selected footprint and four corners can change the walk", async ({ page, isMobile }) => {
+  await openTrip(page);
+  const button = page.getByRole("button", { name: "Plan shade and shelter" });
+  if (isMobile) await button.tap();
+  else await button.click();
+  const panel = page.getByRole("region", { name: "Plan shade and shelter" });
+  await panel.getByLabel("Proposed cover").selectOption("roof");
+  await expect(panel).toContainText("Tap the first corner");
+  const points = isMobile ? [[89, 178], [265, 178], [265, 306], [89, 306]] : [[620, 290], [884, 295], [888, 460], [617, 456]];
+  for (const [i, [x, y]] of points.entries()) {
+    if (isMobile) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await expect(panel).toContainText(`Draw a roof · ${i + 1} corner`);
+    await expect(panel.getByRole("button", { name: "Apply footprint" })).toBeEnabled({ enabled: i >= 2 });
+  }
+  await panel.getByRole("button", { name: "Apply footprint" }).click();
+  await expect(panel.getByTestId("scenario-result")).toContainText("With proposed cover");
+  if (day === "2026-10-24") await expect(panel.getByTestId("scenario-result")).toContainText("19 min");
+  await panel.getByRole("button", { name: "Undo footprint" }).click();
+  await expect(panel.getByTestId("scenario-result")).toHaveCount(0);
+  await expect(page).toHaveURL(/time=1500/);
+});
+
+test("day playback advances the trip, keeps the draft and stops at the selected time", async ({ page, isMobile }) => {
+  await page.goto(trip.replace("time=1500", "time=0900"));
+  await page.getByRole("button", { name: "Plan shade and shelter" }).click();
+  await page.getByRole("button", { name: "Draw footprint" }).click();
+  const play = page.getByTestId(isMobile ? "planner-play" : "scrubber");
+  if (isMobile) await play.tap();
+  else await play.click();
+  await expect(play).toHaveAttribute("aria-pressed", "true");
+  await expect(page).not.toHaveURL(/time=0900/);
+  if (isMobile) {
+    await page.getByTestId("when-chip").tap();
+    const stop = page.getByTestId("when-play");
+    await expect(stop).toHaveText("Stop");
+    await stop.tap();
+  } else {
+    await play.click();
+  }
+  await expect(play).toHaveAttribute("aria-pressed", "false");
+  const held = page.url();
+  // An accidental restart is observable only after at least one 700 ms playback interval.
+  await page.waitForTimeout(1500);
+  expect(page.url()).toBe(held);
+  await expect(page.getByRole("button", { name: "Apply footprint" })).toBeDisabled();
+});
+
+test("a saved archive trip retains the chosen time on reload", async ({ page }) => {
+  const archive = new Date(Date.parse(fixture.dates.at(-1)!) + 86400000).toISOString().slice(0, 10);
+  await page.goto(trip.replace(`now=${day}`, `now=${archive}`));
+  await expect(page.getByRole("button", { name: "Plan shade and shelter" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Plan shade and shelter" })).toBeVisible();
+  await expect(page.getByText(/Those dates have passed/)).toBeVisible();
+  await expect(page.getByTestId("now-note")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`date=${day}&time=1500`));
 });

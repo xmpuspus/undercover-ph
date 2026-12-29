@@ -14,18 +14,25 @@ function readTime(value: string) {
   return value ? h * 60 + m : NaN;
 }
 
-export function DepartureComparison({ data, query, onPick }: {
+export function DepartureComparison({ data, query, earliestMinute, proposedCover, onPick }: {
   data: Data;
   query: Query;
+  earliestMinute: number;
+  proposedCover?: Query["proposedCover"];
   onPick(slot: number, minute: number): void;
 }) {
-  const [start, setStart] = useState(() => clockTime(Math.max(0, Math.floor(query.departMin / 30) * 30)));
-  const [end, setEnd] = useState(() => clockTime(Math.min(1439, Math.floor(query.departMin / 30) * 30 + 120)));
+  const first = Math.min(1439, Math.ceil(Math.max(earliestMinute, query.departMin) / 30) * 30);
+  const [start, setStart] = useState(() => clockTime(first));
+  const [end, setEnd] = useState(() => clockTime(Math.min(1439, first + 120)));
+  const [includeCover, setIncludeCover] = useState(true);
   const [window, setWindow] = useState<[number, number] | null>(null);
   const [error, setError] = useState("");
-  const request = useMemo(() => ({ data, query, window }), [data, query, window]);
+  const request = useMemo(() => ({
+    data, query: includeCover && proposedCover ? { ...query, proposedCover } : query, window, earliestMinute,
+  }), [data, query, window, earliestMinute, proposedCover, includeCover]);
   const deferred = useDeferredValue(request);
-  const rows = useMemo(() => deferred.window ? compareDepartures(deferred.data, deferred.query, ...deferred.window) : [], [deferred]);
+  const rows = useMemo(() => deferred.window ? compareDepartures(deferred.data, deferred.query,
+    Math.max(deferred.earliestMinute, deferred.window[0]), deferred.window[1]) : [], [deferred]);
   const dated = data.manifest.dates[query.dateIdx];
   const best = rows.reduce<(typeof rows)[number] | null>((lowest, row) =>
     row.exposure !== null && (!lowest || row.exposure < (lowest.exposure ?? Infinity)) ? row : lowest, null);
@@ -37,6 +44,11 @@ export function DepartureComparison({ data, query, onPick }: {
       setWindow(null);
       return;
     }
+    if (to < earliestMinute) {
+      setError("This window has passed. Choose a later departure or another date.");
+      setWindow(null);
+      return;
+    }
     setError("");
     setWindow([from, to]);
   };
@@ -45,8 +57,13 @@ export function DepartureComparison({ data, query, onPick }: {
       <h2 className="text-base font-semibold">Compare departure times</h2>
       <p className="mb-3 text-xs leading-snug text-slate-600">
         {dated}, Manila time. Compare the recommended walk at each available half-hour.
+        {earliestMinute > 0 && " Earlier times today are excluded."}
       </p>
-      <form onSubmit={submit} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+      {proposedCover && <label className="mb-2 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={includeCover} onChange={(event) => setIncludeCover(event.target.checked)} />
+        Include proposed cover
+      </label>}
+      <form onSubmit={submit} onChange={() => { setWindow(null); setError(""); }} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
         <label className="min-w-0 text-xs font-medium">From <input className={field} type="time" value={start} onChange={(e) => setStart(e.target.value)} /></label>
         <label className="min-w-0 text-xs font-medium">Until <input className={field} type="time" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
         <button className={button}>Compare</button>
@@ -92,8 +109,11 @@ interface ProposalProps {
   matchedEdges: number;
   draft: { kind: CoverKind; points: Point[] } | null;
   mapReady: boolean;
+  playback: { playing: boolean; onToggle(): void } | null;
+  kind: CoverKind;
+  onKind(kind: CoverKind): void;
   message: string;
-  onStart(kind: CoverKind): void;
+  onStart(): void;
   onAdd(point: Point): void;
   onUndo(): void;
   onFinish(): void;
@@ -106,7 +126,6 @@ function metric(mode: Mode, value: number | null) {
 }
 
 export function CoverPlanner(p: ProposalProps) {
-  const [kind, setKind] = useState<CoverKind>("shade");
   const [coords, setCoords] = useState("");
   const [error, setError] = useState("");
   const [coordinateEntry, setCoordinateEntry] = useState(false);
@@ -131,23 +150,34 @@ export function CoverPlanner(p: ProposalProps) {
   };
   return (
     <section className={section} aria-label="Plan shade and shelter">
-      <h2 className="text-base font-semibold">Plan shade and shelter</h2>
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <h2 className="text-base font-semibold">Plan shade and shelter</h2>
+        {p.playback && (
+          <button type="button" className={button} data-scrubber data-testid="planner-play" aria-pressed={p.playback.playing}
+            aria-label={p.playback.playing ? "Stop playing the day" : "Play the day in 30-minute steps"} onClick={p.playback.onToggle}>
+            {p.playback.playing ? "Stop" : "Play day"}
+          </button>
+        )}
+      </div>
       <p className="text-xs leading-snug text-slate-600">
-        Compare the current walk with a proposal for this same trip and departure. The footprint assumes shade over the ground it covers, and a roof also shelters from rain.
+        Trees add shade. A roof also shelters from rain.
+        {!p.draft && p.count < MAX_FOOTPRINTS && (p.mapReady
+          ? " Tap the first corner on the map or select Draw footprint."
+          : " Select Draw footprint to enter corners by longitude and latitude.")}
       </p>
       {p.draft ? (
         <div className="mt-2 space-y-2">
-          <p className="text-sm font-medium">{p.draft.kind === "roof" ? "Draw a roof" : "Draw tree shade"} · {p.draft.points.length} {p.draft.points.length === 1 ? "corner" : "corners"}</p>
-          <p className="text-xs text-slate-600">Tap around the footprint on the map, then select Apply. Pan to move the map.</p>
+          <p className="text-sm font-medium" aria-live="polite">{p.draft.kind === "roof" ? "Draw a roof" : "Draw tree shade"} · {p.draft.points.length} {p.draft.points.length === 1 ? "corner" : "corners"}</p>
+          <p className="text-xs text-slate-600">{p.mapReady ? "Tap at least three corners around a path on the map." : "Enter at least three corners around a path below."} Then apply the footprint.</p>
           <div className="flex flex-wrap gap-1.5">
             <button type="button" className={button} onClick={p.onFinish} disabled={p.draft.points.length < 3}>Apply footprint</button>
             <button type="button" className={button} onClick={p.onUndo} disabled={!p.draft.points.length}>Undo corner</button>
             <button type="button" className={button} onClick={() => { setError(""); setCoords(""); p.onCancel(); }}>Cancel</button>
           </div>
-          <button type="button" aria-expanded={coordinateEntry} className="text-xs font-medium text-brand underline" onClick={() => setCoordinateEntry((v) => !v)}>Enter coordinates</button>
+          {p.mapReady && <button type="button" aria-expanded={coordinateEntry} className="text-xs font-medium text-brand underline" onClick={() => setCoordinateEntry((v) => !v)}>Enter coordinates</button>}
           {(coordinateEntry || !p.mapReady) && (
             <form onSubmit={addCoord} className="flex items-end gap-2">
-              <label className="min-w-0 flex-1 text-xs">Longitude, latitude<input className={field} value={coords} onChange={(e) => setCoords(e.target.value)} placeholder="121.02, 14.55" /></label>
+              <label className="min-w-0 flex-1 text-xs">Longitude, latitude<input className={field} value={coords} onFocus={() => setCoordinateEntry(true)} onChange={(e) => setCoords(e.target.value)} placeholder="121.02, 14.55" /></label>
               <button className={button} disabled={p.draft.points.length >= MAX_VERTICES}>Add corner</button>
             </form>
           )}
@@ -155,11 +185,11 @@ export function CoverPlanner(p: ProposalProps) {
       ) : (
         <div className="mt-2 flex flex-wrap items-end gap-1.5">
           <label className="text-xs font-medium">Proposed cover
-            <select className={field} value={kind} onChange={(e) => setKind(e.target.value as CoverKind)}>
+            <select className={field} value={p.kind} onChange={(e) => p.onKind(e.target.value as CoverKind)}>
               <option value="shade">Tree shade</option><option value="roof">Roof</option>
             </select>
           </label>
-          <button type="button" className={button} disabled={p.count >= MAX_FOOTPRINTS} onClick={() => p.onStart(kind)}>Draw footprint</button>
+          <button type="button" className={button} disabled={p.count >= MAX_FOOTPRINTS} onClick={p.onStart}>Draw footprint</button>
           {p.count > 0 && <button type="button" className={button} onClick={p.onUndo}>Undo footprint</button>}
           {p.count > 0 && <button type="button" className={button} onClick={p.onReset}>Reset</button>}
         </div>
@@ -175,7 +205,7 @@ export function CoverPlanner(p: ProposalProps) {
           <p className="mt-1 text-xs text-slate-700">
             {difference === 0 ? "Modeled exposure stays the same. " :
               difference !== null ? `${Math.abs(difference).toFixed(1)} min ${difference > 0 ? "more" : "less"} ${p.query.mode === "shade" ? "in sun" : "without a roof"}. ` : ""}
-            {differs ? "Teal dashes show the new recommended route." : "The recommended path stays the same."}
+            {differs ? (p.mapReady ? "Teal dashes show the new recommended route." : "The recommended path changes.") : "The recommended path stays the same."}
           </p>
         </div>
       )}
