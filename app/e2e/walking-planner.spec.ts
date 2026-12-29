@@ -112,12 +112,20 @@ test("the first map tap starts the selected footprint and four corners can chang
   const panel = page.getByRole("region", { name: "Plan shade and shelter" });
   await panel.getByLabel("Proposed cover").selectOption("roof");
   await expect(panel).toContainText("Tap the first corner");
+  await expect(page.getByTestId("map-poster")).toHaveCount(0);
+  const pin = page.getByRole("img", { name: "Start", exact: true });
+  await expect(pin).toBeVisible();
+  const origin = await pin.boundingBox();
+  if (!origin) throw new Error("The route start is missing");
   const points = isMobile ? [[89, 178], [265, 178], [265, 306], [89, 306]] : [[620, 290], [884, 295], [888, 460], [617, 456]];
   for (const [i, [x, y]] of points.entries()) {
     if (isMobile) await page.touchscreen.tap(x, y);
     else await page.mouse.click(x, y);
     await expect(panel).toContainText(`Draw a roof · ${i + 1} corner`);
     await expect(panel.getByRole("button", { name: "Apply footprint" })).toBeEnabled({ enabled: i >= 2 });
+    const position = await pin.boundingBox();
+    if (!position) throw new Error("The route start disappeared");
+    expect(Math.hypot(position.x - origin.x, position.y - origin.y)).toBeLessThan(2);
   }
   await panel.getByRole("button", { name: "Apply footprint" }).click();
   await expect(panel.getByTestId("scenario-result")).toContainText("With proposed cover");
@@ -161,4 +169,32 @@ test("a saved archive trip retains the chosen time on reload", async ({ page }) 
   await expect(page.getByText(/Those dates have passed/)).toBeVisible();
   await expect(page.getByTestId("now-note")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`date=${day}&time=1500`));
+});
+
+test("map taps wait for the visible route when the basemap loads slowly", async ({ page, isMobile }) => {
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route("https://tiles.openfreemap.org/styles/**", async (route) => {
+    await pending;
+    await route.abort("failed");
+  });
+  await openTrip(page);
+  await page.getByRole("button", { name: "Plan shade and shelter" }).click();
+  const panel = page.getByRole("region", { name: "Plan shade and shelter" });
+  const tap = () => isMobile ? page.touchscreen.tap(185, 210) : page.mouse.click(785, 320);
+  const loading = page.getByTestId("planner-map-loading");
+  try {
+    await expect(loading).toBeVisible();
+    await expect(page.getByTestId("map-poster")).toHaveCount(0);
+    await tap();
+    await expect(panel.getByLabel("Proposed cover")).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Apply footprint" })).toHaveCount(0);
+  } finally {
+    resume();
+  }
+  await expect(page.getByTestId("map")).toHaveAttribute("data-basemap", "fallback");
+  await expect(loading).toHaveCount(0);
+  await expect(panel).toContainText("Tap the first corner");
+  await tap();
+  await expect(panel).toContainText("1 corner");
 });

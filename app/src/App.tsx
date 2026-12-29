@@ -202,7 +202,7 @@ export default function App() {
   // of the same view stands in, so the first screen costs no map work.
   const [mapOn, setMapOn] = useState(eagerMap || !!initialTrip);
   const [mapLoaded, setMapLoaded] = useState(false);
-  const [mapReady, setMapReady] = useState(false);
+  const [mapStatus, setMapStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [mapTry, setMapTry] = useState(0);
   const [picking, setPicking] = useState<Mode | null>(null);
   // Set while "Now" is the chosen time: the real clock minute is the departure, and the slot holds the shade data.
@@ -797,7 +797,10 @@ export default function App() {
   };
 
   const onMapClick = (lon: number, lat: number) => {
-    if (showCover) return addCorner([lon, lat]);
+    if (showCover) {
+      if (mapStatus === "ready") addCorner([lon, lat]);
+      return;
+    }
     if (stage !== "plan" || (running ? !!jogLoop : view === "results" || view === "steps")) return;
     pickPoint(editingField, lon, lat, "Point on map");
   };
@@ -1132,20 +1135,20 @@ export default function App() {
         onRain={() => setMode("rain")}
       />
       <main className="relative min-h-0 flex-1 overflow-hidden">
-        {mapOn && buildingsLoading && (
+        {mapOn && buildingsLoading && (desktop || stage === "landing" || running) && (
           <p className="pointer-events-none absolute right-3 top-3 z-10 rounded-full bg-white/90 px-3 py-1 text-[12px] text-slate-600 shadow-sm" style={running && !desktop ? { top: topH + 20 } : undefined} role="status">
             Loading 3D buildings...
           </p>
         )}
         {mapOn && (
-          <MapBoundary key={mapTry} onRetry={() => setMapTry((n) => n + 1)}>
+          <MapBoundary key={mapTry} onRetry={() => { setMapStatus("loading"); setMapTry((n) => n + 1); }}>
         <Suspense fallback={null}>
           <MapView
             jogLoop={running && stage === "plan" ? jogLoop : null}
             theme={theme}
             onBuildingsSettled={() => setBuildingsLoading(false)}
             onLoaded={() => setMapLoaded(true)}
-            onReady={() => setMapReady(true)}
+            onReady={(available) => setMapStatus(available ? "ready" : "failed")}
             areas={areas}
             coverBbox={null}
             routes={mapRoutes}
@@ -1173,9 +1176,14 @@ export default function App() {
             }}
           />
         </Suspense>
+          {showCover && mapStatus === "loading" && (
+            <div className="absolute inset-0 z-10 bg-slate-100" data-testid="planner-map-loading" role="status">
+              <p className="absolute inset-x-0 top-1/4 px-4 text-center text-sm text-ink">Loading the walking map…</p>
+            </div>
+          )}
           </MapBoundary>
         )}
-        <Poster theme={theme} hidden={mapReady} />
+        {!showCover && <Poster theme={theme} hidden={mapStatus !== "loading"} />}
 
         <p className="sr-only" role="status" aria-live="polite" data-testid="route-announce">
           {announce}
@@ -1447,7 +1455,7 @@ export default function App() {
                         proposedCover={added?.size ? added : undefined} onPick={pickBucket} />
                     ) : showCover ? (
                       <CoverPlanner data={deferred.data} query={walkQuery} baseline={result} scenario={scenario}
-                        count={proposals.length} matchedEdges={added?.size ?? 0} draft={drawing} mapReady={mapLoaded}
+                        count={proposals.length} matchedEdges={added?.size ?? 0} draft={drawing} mapReady={mapStatus === "ready"}
                         kind={coverKind} onKind={setCoverKind}
                         playback={!desktop && daySlots.length > 1 ? { playing, onToggle: togglePlay } : null}
                         message={proposalMessage} onStart={() => { setDraft({ kind: coverKind, points: [] }); setProposalMessage(""); }}

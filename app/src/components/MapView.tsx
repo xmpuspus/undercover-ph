@@ -48,7 +48,7 @@ interface Props {
   // onLoaded: the style is in. onReady: the map is worth showing (basemap drawn, first idle, or once it has
   // loaded and the camera leaves the landing view). The landing poster fades out on onReady.
   onLoaded: () => void;
-  onReady: () => void;
+  onReady: (available: boolean) => void;
   // Routing and data cover graph_bbox (the pilot box plus 500 m). A solid blue outline shows it.
   coverBbox: [number, number, number, number] | null;
   // Routing areas from areas.json. Each gets the solid blue outline round its graph boxes; without them, coverBbox does.
@@ -169,10 +169,10 @@ export default function MapView(p: Props) {
   const planPitch = useRef(35);
   const [failed, setFailed] = useState<string | null>(null);
   const shownOnce = useRef({ loaded: false, ready: false });
-  const announceReady = () => {
+  const announceReady = (available = true) => {
     if (shownOnce.current.ready) return;
     shownOnce.current.ready = true;
-    props.current.onReady();
+    props.current.onReady(available);
   };
   const toneRef = useRef<HTMLDivElement>(null);
   const washRef = useRef<HTMLDivElement>(null);
@@ -421,7 +421,7 @@ export default function MapView(p: Props) {
     } catch (e) {
       props.current.onBuildingsSettled();
       setFailed(e instanceof Error ? e.message : "The map could not start.");
-      announceReady();
+      announceReady(false);
       return;
     }
     styleUrl.current = url;
@@ -441,7 +441,10 @@ export default function MapView(p: Props) {
     // building tiles too, and on a phone they come later; the "Loading 3D buildings..." note covers that wait.
     let basemap: string[] = [];
     const onRender = () => {
-      if (!basemap.length || !basemap.every((id) => map.getSource(id) && map.isSourceLoaded(id))) return;
+      // Draw against the live route as soon as its style renders. Waiting for all city
+      // tiles can leave the landing poster over an already interactive canvas.
+      const planning = props.current.stage === "plan" && ready.current;
+      if (!planning && (!basemap.length || !basemap.every((id) => map.getSource(id) && map.isSourceLoaded(id)))) return;
       map.off("render", onRender);
       announceReady();
     };
@@ -607,19 +610,21 @@ export default function MapView(p: Props) {
     }
   }, [p.from, p.to]);
 
-  // Camera: frame new routes, and frame them again when the panels change size.
-  // The short delay lets the panel finish its layout before the fit reads the insets.
+  // Fit the route immediately when the drawing tools open. Once a point is down,
+  // keep the map still as the controls change height. The user can still pan.
+  const coverOpen = p.coverFootprints !== undefined;
+  const placingCorners = !!p.coverDraft?.points.length;
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !p.fitKey || !p.routes.length || p.stage !== "plan" || p.focus) return;
+    if (!map || !p.fitKey || !p.routes.length || p.stage !== "plan" || p.focus || placingCorners) return;
     const t = setTimeout(() => {
       const b = new (mapLibre().LngLatBounds)();
       for (const d of props.current.routes) for (const c of d.route.coords) b.extend(c);
       if (b.isEmpty()) return;
-      map.fitBounds(b, { padding: 28, maxZoom: 17.4, pitch: planPitch.current, bearing: map.getBearing(), duration: 700 });
-    }, 120);
+      map.fitBounds(b, { padding: 28, maxZoom: 17.4, pitch: planPitch.current, bearing: map.getBearing(), duration: coverOpen ? 0 : 700 });
+    }, coverOpen ? 0 : 120);
     return () => clearTimeout(t);
-  }, [p.fitKey, p.insets.top, p.insets.bottom, p.insets.left, p.focus]);
+  }, [p.fitKey, p.insets.top, p.insets.bottom, p.insets.left, p.focus, coverOpen, placingCorners]);
 
   // Camera: go to a picked destination before routes exist.
   useEffect(() => {
@@ -658,9 +663,10 @@ export default function MapView(p: Props) {
     const map = mapRef.current;
     if (!map) return;
     map.resize();
+    if (placingCorners) return;
     if (props.current.focus) moveToFocus(map, props.current.focus, props.current.stage, p.insets, planPitch.current);
     else map.setPadding(p.insets);
-  }, [p.insets.top, p.insets.bottom, p.insets.left, p.insets.right]);
+  }, [p.insets.top, p.insets.bottom, p.insets.left, p.insets.right, placingCorners]);
 
   const candidates = useMemo(() => anchorCandidates(p.routes.map((d) => d.route.coords)), [p.routes]);
 
