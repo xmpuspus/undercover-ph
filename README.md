@@ -15,7 +15,7 @@ Try it at **[undercover.ph](https://undercover.ph)**. Pick Shaded or Sheltered, 
 
 The app covers 67 walking areas. 14 are in Metro Manila, from Caloocan to Alabang. Another 53 are in or around 44 other cities and provinces, from Laoag to General Santos.
 
-Each area is a downtown, business district, university belt or transit hub, and none is a whole city. A trip that starts or ends outside every area gets no route. `pipeline/tools/coverage_table.py` writes the table below from the data committed to this repo.
+Each area is a downtown, business district, university belt or transit hub, and none is a whole city. A trip that starts or ends outside every area gets no route. `pipeline/tools/coverage_table.py` generates this table from local data. It needs each area’s `app/public/data/areas/<id>/graph.json`, the shared `app/public/data/places_index.json` and every `pipeline/inputs/areas/<id>/manifest_template.json`. The local app setup (`fetch --tiles --app`) omits the templates. Restore the matching area inputs before regenerating the table.
 
 <!-- coverage:start -->
 | Area | Cities | Walkable km in routes | Places | Buildings in the area | Building area with outlines |
