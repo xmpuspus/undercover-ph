@@ -1,9 +1,10 @@
-"""Write the README coverage table from the committed area data, between the coverage markers in README.md.
+"""Write the README coverage table from local area data, between the coverage markers in README.md.
 
 Usage: python3 pipeline/tools/coverage_table.py
 Counts: walkable km and routable km from each area's graph.json, places from places_index.json (each place once),
 buildings from the area's manifest template, the mapped share from pipeline/regions/footprint_cover.json.
 The same run writes the area counts into app/index.html, whose landing line and descriptions repeat them.
+Requires app data and every area's manifest template. A release fetch with --app alone omits templates.
 Rerun after an area is added or rebuilt.
 """
 
@@ -49,12 +50,10 @@ def write_limits(s, areas):
     return s[: i + len(LSTART)] + "\n" + text + "\n" + s[j:]
 
 
-def write_index(areas):
+def render_index(s, areas):
     """The area counts in app/index.html, which shows the landing line before the app loads."""
     ncr = sum(1 for a in areas if (a.get("region") or {}).get("id", "ncr") == "ncr")
     n, other = len(areas), len(areas) - ncr
-    path = ROOT / "app/index.html"
-    s = path.read_text()
     for pattern, text in (
         (r">\d+ walking areas, \d+ in Metro Manila and \d+ in other cities", f">{n} walking areas, {ncr} in Metro Manila and {other} in other cities"),
         (r"in \d+ city areas across the Philippines(?:, from Laoag to General Santos)?\. \d+ of the areas", None),
@@ -62,11 +61,13 @@ def write_index(areas):
         if text is None:
             s, k = re.subn(r"in \d+ city areas across the Philippines((?:, from \S+ to [^.]+)?)\. \d+ of the areas",
                            lambda m: f"in {n} city areas across the Philippines{m.group(1)}. {ncr} of the areas", s)
-            assert k == 2, f"index.html: {k} descriptions matched, expected 2"
+            if k != 2:
+                raise SystemExit(f"index.html: {k} descriptions matched, expected 2")
         else:
             s, k = re.subn(pattern, text, s)
-            assert k == 1, f"index.html: landing line matched {k} times"
-    path.write_text(s)
+            if k != 1:
+                raise SystemExit(f"index.html: landing line matched {k} times")
+    return s
 
 
 def main():
@@ -83,7 +84,20 @@ def main():
         km = sum(e["len_m"] for e in g["edges"]) / 1000
         rkm = sum(e["len_m"] for e in g["edges"] if e["routable"]) / 1000
         tpl = ROOT / "pipeline/inputs/areas" / a["id"] / "manifest_template.json"
-        b = json.loads(tpl.read_text())["counts"]["buildings"] if tpl.exists() else 0
+        if not tpl.is_file():
+            raise SystemExit(f"Missing {tpl}. Restore the area inputs before generating coverage.")
+        try:
+            template = json.loads(tpl.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            raise SystemExit(f"{tpl}: cannot read manifest template ({exc})") from None
+        if not isinstance(template, dict):
+            raise SystemExit(f"{tpl}: expected a JSON object")
+        counts = template.get("counts")
+        if not isinstance(counts, dict):
+            raise SystemExit(f"{tpl}: expected a counts object")
+        b = counts.get("buildings")
+        if type(b) is not int or b < 0:
+            raise SystemExit(f"{tpl}: expected a nonnegative integer for counts.buildings")
         n = places.get(a["id"], 0)
         share = cover.get(a["id"], {}).get("outline_share_of_google_building_area")
         mapped = f"{share:.0%}" if share is not None else "not measured"
@@ -104,11 +118,18 @@ def main():
     )
     readme = ROOT / "README.md"
     s = readme.read_text()
+    for start, end in ((START, END), (LSTART, LEND)):
+        if s.count(start) != 1 or s.count(end) != 1 or s.index(start) >= s.index(end):
+            raise SystemExit(f"README.md: expected exactly one {start} followed by exactly one {end}")
     i, j = s.index(START), s.index(END)
+    if not (j < s.index(LSTART) or s.index(LEND) < i):
+        raise SystemExit("README.md: keep the coverage and limits sections separate")
     s = s[: i + len(START)] + "\n" + table + "\n" + s[j:]
     s = write_limits(s, areas)
+    landing = ROOT / "app/index.html"
+    html = render_index(landing.read_text(), areas)
     readme.write_text(s)
-    write_index(areas)
+    landing.write_text(html)
     print(json.dumps({"areas": len(areas), **{k: round(v) for k, v in tot.items()}}))
 
 
