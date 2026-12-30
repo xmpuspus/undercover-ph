@@ -2,6 +2,8 @@
 import io
 import json
 import os
+import subprocess
+import tempfile
 import textwrap
 import unittest
 from contextlib import redirect_stdout
@@ -25,7 +27,7 @@ class Clock(datetime):
 
 
 class LiveCheck(unittest.TestCase):
-    def check(self, registry=REGISTRY, dates=DATES, marker="text/plain"):
+    def check(self, registry=REGISTRY, dates=DATES, marker="text/plain", fault=None):
         paths = []
 
         def get(request, timeout):
@@ -36,6 +38,12 @@ class LiveCheck(unittest.TestCase):
             self.assertEqual(timeout, 30)
             path = url.path
             paths.append(path)
+            if fault and path == fault[0]:
+                if isinstance(fault[1], Exception):
+                    raise fault[1]
+                response = io.BytesIO(fault[1])
+                response.headers = {}
+                return response
             bodies = {"/data/areas.json": registry}
             for area in REGISTRY["areas"]:
                 prefix = "/data/areas/" + area["id"]
@@ -46,9 +54,15 @@ class LiveCheck(unittest.TestCase):
             response.headers = {"content-type": marker if path.endswith("READY.shade") else "application/json"}
             return response
 
-        with patch.dict(os.environ, SITE="https://example.invalid"), patch("datetime.datetime", Clock), \
-                patch("urllib.request.urlopen", get), redirect_stdout(io.StringIO()):
-            exec(compile(SCRIPT, str(WORKFLOW), "exec"), {"__name__": "__main__"})
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            output.touch()
+            try:
+                with patch.dict(os.environ, SITE="https://example.invalid", GITHUB_OUTPUT=str(output)), patch("datetime.datetime", Clock), \
+                        patch("urllib.request.urlopen", get), redirect_stdout(io.StringIO()):
+                    exec(compile(SCRIPT, str(WORKFLOW), "exec"), {"__name__": "__main__"})
+            finally:
+                self.output = output.read_text()
         return paths
 
     def test_four_manila_days_across_new_year(self):
@@ -79,3 +93,42 @@ class LiveCheck(unittest.TestCase):
     def test_html_marker_fails(self):
         with self.assertRaisesRegex(SystemExit, "has no READY.shade"):
             self.check(marker="text/html; charset=utf-8")
+
+    def test_confirmed_date_gap(self):
+        with self.assertRaisesRegex(SystemExit, "metro-core missing 2026-12-31"):
+            self.check(dates=DATES[:2] + DATES[3:])
+        self.assertEqual(self.output, "missing_dates=true\n")
+
+    def test_unverified_failures(self):
+        for kwargs in ({"registry": {}}, {"dates": ["bad"]}, {"marker": "text/html"},
+                       {"fault": ("/data/areas.json", OSError("offline"))},
+                       {"fault": ("/data/areas/metro-core/manifest.json", b"{")},
+                       {"fault": ("/data/areas/cebu-city-centre/READY.shade", TimeoutError())}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(SystemExit, "unverified"):
+                    self.check(**kwargs)
+                self.assertEqual(self.output, "")
+
+    def test_incomplete_scan_does_not_set_report_output(self):
+        with self.assertRaisesRegex(SystemExit, "unverified.*cebu-city-centre"):
+            self.check(dates=[], fault=("/data/areas/cebu-city-centre/manifest.json", TimeoutError()))
+        self.assertEqual(self.output, "")
+
+    def test_mixed_findings(self):
+        with self.assertRaisesRegex(SystemExit, "metro-core missing.*unverified.*READY.shade"):
+            self.check(dates=DATES[2:], marker="text/html")
+        self.assertEqual(self.output, "missing_dates=true\n")
+
+    def test_report_wording(self):
+        # Only evaluate local title/detail assignments, never the issue command.
+        report = WORKFLOW.read_text().split("  report-failure:", 1)[1]
+        prefix, separator, _ = report.split("run: |", 1)[1].partition("gh issue create")
+        self.assertTrue(separator)
+        for flag, expected in (("", "unverified"), ("false", "unverified"), ("true", "dates missing")):
+            with self.subTest(flag=flag):
+                message = subprocess.check_output(
+                    ["bash", "-eu", "-c", prefix + 'echo "$title $detail"'],
+                    env={"MISSING_DATES": flag}, text=True,
+                )
+                self.assertIn(expected, message)
+                self.assertNotIn("does not serve today", message)
