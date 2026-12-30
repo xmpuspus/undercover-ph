@@ -1,7 +1,7 @@
 # The daily rebuild only proves that a commit reached main. A failed Vercel build keeps
 # the old deployment up, and its 7 shade dates run out within a week with no alert.
 # This job reads every area's live manifest after the rebuild window and opens an issue when
-# an area's shade dates do not cover today (Manila) with 4 or more days left, or its shade marker
+# verification fails, including when the check cannot finish or a shade marker
 # is gone. GitHub starts scheduled runs late (2 to 3 hours on 2026-10-23), so a first date of
 # yesterday is normal before the morning run finishes; 4 days left still gives time to fix a failure.
 
@@ -20,29 +20,32 @@ jobs:
     name: the live shade dates cover today
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      missing_dates: ${{ steps.verify.outputs.missing_dates }}
     steps:
       - name: Read the live manifest and the shade marker
+        id: verify
         env:
           SITE: https://undercover.ph
         run: |
           python3 - <<'EOF'
+          from http.client import HTTPException
           import json, os, re, sys, time, urllib.request
           from datetime import date, datetime, timedelta, timezone
 
           site = os.environ["SITE"]
           now = datetime.now(timezone(timedelta(hours=8))).date()
-          today = now.isoformat()
           required = [(now + timedelta(days=n)).isoformat() for n in range(4)]
 
           def area_ids(registry):
               areas = registry.get("areas") if isinstance(registry, dict) else None
               if not isinstance(areas, list) or not areas:
-                  sys.exit("areas.json must list at least one area")
+                  sys.exit("Freshness unverified: areas.json must list at least one area")
               ids = []
               for area in areas:
                   key = area.get("id") if isinstance(area, dict) else None
                   if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", key) or key in ids:
-                      sys.exit("areas.json contains an invalid or duplicate area id")
+                      sys.exit("Freshness unverified: areas.json contains an invalid or duplicate area id")
                   ids.append(key)
               return ids
 
@@ -57,29 +60,46 @@ jobs:
 
           def get(path):
               req = urllib.request.Request(f"{site}{path}?cb={int(time.time())}", headers={"Cache-Control": "no-cache"})
-              with urllib.request.urlopen(req, timeout=30) as res:
-                  return res.headers.get("content-type", ""), res.read()
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as res:
+                      return res.headers.get("content-type", ""), res.read()
+              except (OSError, HTTPException) as exc:
+                  sys.exit(f"Freshness unverified: {path} request failed ({type(exc).__name__})")
 
-          # Every area has its own manifest and shade marker since the app moved to areas on 2026-10-22.
-          _, body = get("/data/areas.json")
-          ids = area_ids(json.loads(body))
-          stale = []
+          def read_json(path):
+              _, body = get(path)
+              try:
+                  return json.loads(body)
+              except ValueError:
+                  sys.exit(f"Freshness unverified: invalid JSON at {path}")
+
+          ids = area_ids(read_json("/data/areas.json"))
+          gaps, unverified = [], []
           for i in ids:
-              _, body = get(f"/data/areas/{i}/manifest.json")
-              manifest = json.loads(body)
+              manifest = read_json(f"/data/areas/{i}/manifest.json")
               dates = manifest.get("dates") if isinstance(manifest, dict) else None
               kind, _ = get(f"/data/areas/{i}/READY.shade")
+              if "text/html" in kind:
+                  unverified.append(f"{i} has no READY.shade")
               if not valid_dates(dates):
-                  stale.append(f"{i} has invalid manifest dates")
+                  unverified.append(f"{i} has invalid manifest dates")
                   continue
               missing = [d for d in required if d not in dates]
               print(f"{i}: dates {dates[:1]} to {dates[-1:]}")
-              if "text/html" in kind:
-                  stale.append(f"{i} has no READY.shade")
-              elif missing:
-                  stale.append(f"{i} missing {', '.join(missing)}")
-          if stale:
-              sys.exit(f"Shade for {today} with 4 days left is missing in {len(stale)} of {len(ids)} areas: {', '.join(stale)}. The daily rebuilds did not deploy.")
+              if missing:
+                  gaps.append(f"{i} missing {', '.join(missing)}")
+
+          # Only a completed scan can opt into the specific issue title.
+          if gaps and "GITHUB_OUTPUT" in os.environ:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("missing_dates=true", file=output)
+          if gaps or unverified:
+              reasons = []
+              if gaps:
+                  reasons.append("Required shade dates missing: " + ", ".join(gaps))
+              if unverified:
+                  reasons.append("Freshness unverified: " + ", ".join(unverified))
+              sys.exit(". ".join(reasons))
           print("live data is current")
           EOF
 
@@ -94,9 +114,17 @@ jobs:
     steps:
       - name: Open an issue with the run link
         env:
+          MISSING_DATES: ${{ needs.check.outputs.missing_dates }}
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          if [ "$MISSING_DATES" = true ]; then
+            title="Required shade dates missing from live manifests"
+            detail="At least one area manifest lacks a date in the four-day Manila window. Check the affected areas and dates in the log."
+          else
+            title="Live shade freshness unverified"
+            detail="The check failed or did not finish. Review the run log before concluding that shade data is stale."
+          fi
           gh issue create -R "$GITHUB_REPOSITORY" \
-            --title "Live site data is stale $(TZ=Asia/Manila date +%F)" \
-            --body "The live-check workflow found that undercover.ph does not serve today's shade data: $RUN_URL. Check the latest Vercel build log for the Python data step."
+            --title "$title $(TZ=Asia/Manila date +%F)" \
+            --body "$detail Run: $RUN_URL"
