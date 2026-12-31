@@ -27,7 +27,7 @@ class Clock(datetime):
 
 
 class LiveCheck(unittest.TestCase):
-    def check(self, registry=REGISTRY, dates=DATES, marker="text/plain", fault=None):
+    def check(self, registry=REGISTRY, dates=DATES, marker="text/plain", fault=None, marker_body=b"ready"):
         paths = []
 
         def get(request, timeout):
@@ -48,9 +48,10 @@ class LiveCheck(unittest.TestCase):
             for area in REGISTRY["areas"]:
                 prefix = "/data/areas/" + area["id"]
                 bodies[prefix + "/manifest.json"] = {"dates": dates if area["id"] == "metro-core" else DATES}
-                bodies[prefix + "/READY.shade"] = "ready"
+                bodies[prefix + "/READY.shade"] = marker_body if area["id"] == "metro-core" else b"ready"
             self.assertIn(path, bodies)
-            response = io.BytesIO(json.dumps(bodies[path]).encode())
+            body = bodies[path]
+            response = io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
             response.headers = {"content-type": marker if path.endswith("READY.shade") else "application/json"}
             return response
 
@@ -93,6 +94,30 @@ class LiveCheck(unittest.TestCase):
     def test_html_marker_fails(self):
         with self.assertRaisesRegex(SystemExit, "has no READY.shade"):
             self.check(marker="text/html; charset=utf-8")
+
+    def test_marker_formats(self):
+        path = "/data/areas/metro-core/READY.shade"
+        for body in (b"ready", b"2026-12-30 edges=10 runtime_s=0.30\n",
+                     b"2026-12-30T08:00:00+08:00 area=metro-core edges=10 per_date=1 runtime_s=0.30\n"):
+            with self.subTest(body=body):
+                self.assertEqual(len(self.check(fault=(path, body))), 5)
+
+    def test_unusable_markers(self):
+        for mime, body in (("text/plain", b""), ("text/plain", b" \r\n"),
+                           ("Text/HTML; charset=UTF-8", b"ready"),
+                           ("text/plain", b"  <!DOCTYPE html>"),
+                           ("application/octet-stream", b"\xef\xbb\xbf<HTML lang='en'>"),
+                           ("text/plain", b"area=cebu-city-centre edges=10"),
+                           ("text/plain", b"area=metro-core area=other")):
+            with self.subTest(mime=mime, body=body):
+                with self.assertRaisesRegex(SystemExit, "unverified.*metro-core.*READY.shade"):
+                    self.check(marker=mime, marker_body=body)
+                self.assertEqual(self.output, "")
+
+    def test_headerless_html_with_date_gap(self):
+        with self.assertRaisesRegex(SystemExit, "metro-core missing.*unverified.*READY.shade"):
+            self.check(dates=DATES[2:], fault=("/data/areas/metro-core/READY.shade", b"<html>"))
+        self.assertEqual(self.output, "missing_dates=true\n")
 
     def test_confirmed_date_gap(self):
         with self.assertRaisesRegex(SystemExit, "metro-core missing 2026-12-31"):
