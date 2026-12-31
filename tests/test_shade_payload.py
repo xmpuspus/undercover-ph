@@ -3,7 +3,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -125,3 +125,37 @@ class TestPayload(unittest.TestCase):
                     c.main([folder])
                 self.assertIn(want, out.getvalue())
                 (root / DAY).write_bytes(GOOD)
+
+    def test_selected_area_and_day(self):
+        self.h["files"] = [None, None, None, "new-year.bin"]
+        files = {"manifest.json": json.dumps(self.m).encode(), LOW: b"x",
+                 "new-year.bin.gz": gzip.compress(GOOD), "shade/2026-12-31.bin": GOOD}
+        with tempfile.TemporaryDirectory() as folder, patch.object(c, "datetime", Clock):
+            root = Path(folder) / "cebu-city-centre"
+            (root / "shade").mkdir(parents=True)
+            for name, data in files.items():
+                (root / name).write_bytes(data)
+            for day, report in (("2026-12-31", "size matches (plain fallback)"),
+                                ("2027-01-01", "size matches (gzip path)"),
+                                ("2027-01-03", "missing or unusable (date absent from manifest)")):
+                with self.subTest(day=day), redirect_stdout(io.StringIO()) as out:
+                    c.main([folder, "--area", root.name, "--date", day])
+                    self.assertEqual(out.getvalue(), f"{root.name} {day}: {report}\n")
+
+    def test_invalid_selectors_before_reads(self):
+        for flag, values in (("--area", ("", "Cebu", "a--b", "a/", "../foo", "a_b", "a-")),
+                             ("--date", ("", "2027-02-29", "20270101", "2027-1-1", "2027-W01-1"))):
+            for value in values:
+                with self.subTest(value=value), redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as error:
+                        c.main(["fixture", flag, value], reader=lambda root: self.fail("unexpected read"))
+                    self.assertEqual(error.exception.code, 2)
+
+    def test_area_link_outside_root(self):
+        with tempfile.TemporaryDirectory() as folder:
+            areas = Path(folder) / "areas"
+            areas.mkdir()
+            (areas / "sample").symlink_to(Path(folder), target_is_directory=True)
+            with redirect_stdout(io.StringIO()) as out:
+                c.main([str(areas), "--area", "sample", "--date", "2028-02-29"])
+            self.assertEqual(out.getvalue(), "sample 2028-02-29: inconclusive (manifest)\n")
