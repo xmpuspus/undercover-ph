@@ -58,6 +58,14 @@ jobs:
               except ValueError:
                   return False
 
+          def valid_marker(area, kind, body):
+              marker = body.strip().removeprefix(b"\xef\xbb\xbf").strip()
+              if not marker or "text/html" in kind.lower() or marker.startswith(b"<"):
+                  return False
+              # Older text markers omit area=. Check every explicit area against the requested one.
+              expected = b"area=" + area.encode()
+              return all(token == expected for token in marker.split() if token.startswith(b"area="))
+
           def get(path):
               req = urllib.request.Request(f"{site}{path}?cb={int(time.time())}", headers={"Cache-Control": "no-cache"})
               try:
@@ -78,9 +86,9 @@ jobs:
           for i in ids:
               manifest = read_json(f"/data/areas/{i}/manifest.json")
               dates = manifest.get("dates") if isinstance(manifest, dict) else None
-              kind, _ = get(f"/data/areas/{i}/READY.shade")
-              if "text/html" in kind:
-                  unverified.append(f"{i} has no READY.shade")
+              kind, body = get(f"/data/areas/{i}/READY.shade")
+              if not valid_marker(i, kind, body):
+                  unverified.append(f"{i} has no READY.shade marker usable for this area")
               if not valid_dates(dates):
                   unverified.append(f"{i} has invalid manifest dates")
                   continue
