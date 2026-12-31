@@ -11,7 +11,7 @@
 
 <sub>The GIF is a screen recording of the app, played 1.5 times faster. The [75-second video at 1080p](docs/demo/walkthrough.mp4) plays in real time, and a [full-screen phone version](docs/demo/walkthrough-tall.mp4) shows the same steps on a phone. In the recording, the app plans a walk from Ayala MRT Station to Greenbelt for tomorrow at 3 PM. The recommended walk is 83% shaded with 3.3 minutes in sun, and the shortest walk is 72% shaded. In Sheltered mode the app picks a walk that is 25% under a roof.</sub>
 
-Try it at **[undercover.ph](https://undercover.ph)**. Pick Shaded or Sheltered, choose where you start and where you go, and pick the half hour you leave.
+Try it at **[undercover.ph](https://undercover.ph)**. If the site won’t open, try [undercover-ph.vercel.app](https://undercover-ph.vercel.app/). Pick Shaded or Sheltered, choose where you start and where you go, and pick the half hour you leave.
 
 The app covers 67 walking areas. 14 are in Metro Manila, from Caloocan to Alabang. Another 53 are in or around 44 other cities and provinces, from Laoag to General Santos.
 
