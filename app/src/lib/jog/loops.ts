@@ -300,7 +300,11 @@ export function findLoops(data: Data, jog: JogAttrs | null, q: JogQuery): JogRes
         const base = baseAt(spec.departMin);
         extra.set(base);
         for (const c of used) for (const e of top.members[c]) extra[e] += JOG_WEIGHTS.repeat;
-        for (const candidate of best) for (const c of candidate.corridors.keys()) for (const e of top.members[c]) extra[e] += JOG_WEIGHTS.alternative;
+        // Steer away from existing loops until we have three distinct options. Then search
+        // for improvements at normal cost. choose() still enforces the overlap limit.
+        if (best.length < 3) {
+          for (const candidate of best) for (const c of candidate.corridors.keys()) for (const e of top.members[c]) extra[e] += JOG_WEIGHTS.alternative;
+        }
         const potential = distancePotential(data, extra, target, { allowed, stopAt: start });
         searches++;
         const leg = aStar(searchData, spec, start, target, 0, { extra, junctionExtra, mPerMin: speed, potential, entry: incoming >= 0 ? { edge: incoming, context } : undefined });
