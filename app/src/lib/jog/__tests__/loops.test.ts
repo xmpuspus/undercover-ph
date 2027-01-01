@@ -45,6 +45,21 @@ describe("findLoops on a grid", () => {
     for (const loop of r.loops) checkClosed(G.data, START, loop);
   });
 
+  it("can improve a full set of alternatives along a shaded square", () => {
+    // Four 500 m sides starting at (5, 5). All other streets are in full sun.
+    const edges = G.edges.map((edge) => {
+      const [x, y] = G.nodes[edge.u], [u, v] = G.nodes[edge.v];
+      const vertical = x === u && (x === 500 || x === 1000) && y >= 500 && v <= 1000;
+      const horizontal = y === v && (y === 500 || y === 1000) && x >= 500 && u <= 1000;
+      return { ...edge, building: vertical || horizontal ? 100 : 0 };
+    });
+    const data = makeData({ nodes: G.nodes, edges, nodeFlags: G.nodes.map(() => 5) });
+    const { loops } = findLoops(data, JOG, q({ targetM: 2000 }));
+    expect(loops).toHaveLength(3);
+    // An on-target loop should cover at least three sides' worth of shade.
+    expect(loops.some((loop) => loop.length_m === 2000 && (loop.shade_pct ?? 0) >= 75)).toBe(true);
+  });
+
   it("keeps every loop within 10% of the target length", () => {
     for (const loop of r.loops) expect(Math.abs(loop.length_m - 3000)).toBeLessThanOrEqual(300);
   });
