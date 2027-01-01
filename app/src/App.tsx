@@ -25,7 +25,7 @@ import { eagerMap, loadMapLibre, prefetchMapLibre } from "./lib/maplibre";
 import { useReducedMotion } from "./lib/motion";
 import { PauseIcon, PlayIcon } from "./components/Icons";
 import { nowLabel, nowSlot } from "./lib/nowSlot";
-import { decodeEndpoint, encodeEndpoint, hashFor, hhmmToMinute, minuteToHHMM, MY_LOCATION, tripFromHash, type TripParams } from "./lib/tripUrl";
+import { decodeEndpoint, encodeEndpoint, hashFor, hhmmToMinute, minuteToHHMM, MY_LOCATION, resolveLinkedPlace, tripFromHash, type TripParams } from "./lib/tripUrl";
 import JogPanel from "./components/JogPanel";
 import { CoverPlanner, DepartureComparison } from "./components/WalkingPlanner";
 import { recommendedRoute } from "./lib/walkPlanning";
@@ -844,11 +844,7 @@ export default function App() {
         const ep = pointEndpoint(data, area, ref.lon, ref.lat, "Point on map");
         return typeof ep === "string" ? null : ep;
       }
-      const named = (x: Place) => ref.kind === "name" && x.name.toLowerCase() === ref.name.toLowerCase();
-      const pl =
-        ref.kind === "node"
-          ? data.places.find((x) => x.node_id === ref.node)
-          : (data.places.find((x) => named(x) && x.node_id === ref.node) ?? data.places.find(named));
+      const pl = resolveLinkedPlace(ref, data.places);
       return pl ? placeEndpoint(pl, area) : null;
     };
     const f = resolve(trip.start);

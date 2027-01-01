@@ -5,7 +5,7 @@ import type { Mode } from "../types";
 // #area=metro-core&start=Ayala%20MRT%20Station&end=Greenbelt&date=2026-10-23&time=1500&mode=shade&step-free=1
 // area names the routing area; start and end resolve inside it. A link without area predates the other areas
 // and means metro-core, which holds Makati CBD.
-// A place travels by name, or as n<node id> when its name is not unique. A map point travels as lon,lat.
+// A place travels by name, or as name~n<node id> when its name is not unique. A map point travels as lon,lat.
 // time=now means "leave when the link is opened". Other query params (now, map) pass through untouched.
 
 export interface TripParams {
@@ -52,6 +52,23 @@ export function decodeEndpoint(token: string | null): EndpointRef | null {
   const nd = NODE.exec(token);
   if (nd) return { kind: "node", node: Number(nd[1]) };
   return { kind: "name", name: token };
+}
+
+// A shared name must identify one route node. Never substitute another branch for a stale node.
+export function resolveLinkedPlace<T extends { name: string; node_id: number }>(
+  ref: Exclude<EndpointRef, { kind: "point" }>,
+  places: readonly T[],
+): T | null {
+  if (ref.kind === "node") return places.find((p) => p.node_id === ref.node) ?? null;
+  const name = ref.name.toLowerCase();
+  let match: T | null = null;
+  for (const place of places) {
+    if (ref.node !== undefined && place.node_id !== ref.node) continue;
+    if (place.name.toLowerCase() !== name) continue;
+    if (match && match.node_id !== place.node_id) return null;
+    match ??= place;
+  }
+  return match;
 }
 
 export const minuteToHHMM = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}${String(m % 60).padStart(2, "0")}`;

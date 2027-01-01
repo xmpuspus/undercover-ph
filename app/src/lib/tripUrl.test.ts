@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSearch, decodeEndpoint, encodeEndpoint, hashFor, hhmmToMinute, minuteToHHMM, parseTrip, tripFromHash } from "./tripUrl";
+import { buildSearch, decodeEndpoint, encodeEndpoint, hashFor, hhmmToMinute, minuteToHHMM, parseTrip, resolveLinkedPlace, tripFromHash } from "./tripUrl";
 import { nowLabel, nowSlot } from "./nowSlot";
 
 const places = [{ name: "Greenbelt" }, { name: "Ayala MRT Station" }, { name: "Twin" }, { name: "twin" }];
@@ -26,6 +26,39 @@ describe("endpoint tokens", () => {
   });
   it("returns null for an empty token", () => {
     expect(decodeEndpoint(null)).toBeNull();
+  });
+});
+
+describe("shared place restoration", () => {
+  const station = { name: "Ayala MRT Station", node_id: 42 };
+  const first = { name: "Muji", node_id: 13643 };
+  const second = { name: "MUJI", node_id: 20208 };
+  const rows = [station, first, second];
+  function restore(token: string | null, places = rows) {
+    const ref = decodeEndpoint(token);
+    return ref && ref.kind !== "point" ? resolveLinkedPlace(ref, places) : null;
+  }
+
+  it("keeps the other endpoint when a named node is stale or mismatched", () => {
+    const trip = tripFromHash("#start=Ayala%20MRT%20Station&end=Muji~n99999999");
+    expect(restore(trip.start)).toBe(station);
+    expect(restore(trip.end)).toBeNull();
+    expect(restore("Muji~n42")).toBeNull();
+    expect(restore("Ayala MRT Station~n13643")).toBeNull();
+  });
+
+  it("requires a single route node for a bare name regardless of row order", () => {
+    expect(restore("muji")).toBeNull();
+    expect(restore("MUJI", [second, first])).toBeNull();
+    expect(restore("Muji", [first, { ...first }])).toBe(first);
+    expect(restore("Muj")).toBeNull();
+  });
+
+  it("matches exact branches case-insensitively and still reads node-only links", () => {
+    expect(restore("muji~n20208")).toBe(second);
+    expect(restore("MUJI~n13643")).toBe(first);
+    expect(restore("n42")).toBe(station);
+    expect(restore("n99999999")).toBeNull();
   });
 });
 
